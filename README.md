@@ -45,17 +45,13 @@ CrowdSense AI closes that gap:
 
 ## Architecture
 
-```
- ┌──────────────┐     events      ┌──────────────────┐    penalties    ┌────────────────┐
- │  Simulator   │────────────────▶│  AI Predictor    │───────────────▶│  Dijkstra      │
- │  (3s ticks)  │                 │  (WRC + VERTEX)  │                │  Router        │
- └──────┬───────┘                 └────────┬─────────┘                └────────────────┘
-        │                                  │
-        │          ┌───────────────────────┐│          ┌───────────────────────┐
-        └─────────▶│  Firebase Platform    │◀──────────┤  Vertex AI Endpoint   │
-                   │  Auth · Firestore ·   │           │  (Scalable Inference) │
-                   │  Analytics · Perf Mon │           └───────────────────────┘
-                   └───────────────────────┘
+```mermaid
+flowchart LR
+    Sim["Crowd Simulator (3s Ticks)"] -->|Zone Density Events| AI["AI Predictor (WRC + Vertex AI)"]
+    AI -->|Dynamic Penalty Weights| Router["Dijkstra Shortest-Path Router"]
+    Sim -->|Telemetry Writes| Firebase["Firebase (Auth · Firestore · Analytics · Perf Mon)"]
+    Vertex["Vertex AI Endpoint"] -->|Predictions / Fallback to WRC| AI
+    AI -->|Audit & Alert Logs| Firebase
 ```
 
 ### Project Structure
@@ -209,6 +205,33 @@ npm test           # 44 tests, ~500ms
 
 ---
 
+## Environment Variable Configuration
+
+Copy `.env.example` to `.env` for local or containerized runs:
+
+```env
+PORT=8080
+NODE_ENV=development
+CORS_ORIGIN=http://localhost:5173
+GOOGLE_CLOUD_PROJECT=your-gcp-project-id
+GOOGLE_CLOUD_REGION=asia-south1
+```
+
+### Containerized Deployment (Docker / Cloud Run)
+
+```bash
+docker build -t crowdsense-ai .
+docker run -p 8080:8080 crowdsense-ai
+```
+
+---
+
+## Screenshots
+
+No screenshots are currently committed in this repository; live views are available at the deployed Cloud Run URLs above.
+
+---
+
 ## 🔮 Future Scope
 
 | Direction | Evolution |
@@ -223,3 +246,10 @@ npm test           # 44 tests, ~500ms
 <p align="center">
   <em>Built to think ahead. Designed for venues where every second counts.</em>
 </p>
+
+---
+
+## 👤 Author & License
+
+- **Author:** [Shivansh Mishra](https://github.com/sirshivansh)
+- **License:** [MIT](./LICENSE)
