@@ -28,7 +28,7 @@ const cloudLogger = {
       severity,
       message,
       timestamp: new Date().toISOString(),
-      serviceContext: { service: 'crowdsense-ai-new', version: '1.0.0' },
+      serviceContext: { service: 'crowdsense-ai', version: '1.0.0' },
       ...metadata,
     };
     console.log(JSON.stringify(entry));
@@ -153,7 +153,7 @@ app.get('/*path', (req, res) => {
 });
 
 app.listen(PORT, () => {
-    cloudLogger.info(`CrowdSense AI New server started`, {
+    cloudLogger.info(`CrowdSense AI server started`, {
       port: PORT,
       environment: process.env.NODE_ENV || 'development',
       googleCloud: {

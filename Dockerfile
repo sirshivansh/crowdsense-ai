@@ -1,27 +1,23 @@
-FROM node:18
+FROM node:22-slim
 
 WORKDIR /app
 
-# Copy package files
+# Copy package manifests first for better Docker layer caching
 COPY package*.json ./
 
-# Install dependencies (IMPORTANT FIX HERE)
-RUN npm install
+# Install dependencies cleanly
+RUN npm ci
 
-# Copy rest of code
+# Copy application source
 COPY . .
 
-# Fix permission issue
-RUN chmod +x node_modules/.bin/vite || true
-
-# Build project
+# Build Vite multi-page bundle (index.html + admin.html)
 RUN npm run build
 
-# Install serve
-RUN npm install -g serve
-
-# Expose port
+# Expose Cloud Run default port
+ENV NODE_ENV=production
+ENV PORT=8080
 EXPOSE 8080
 
-# Start app using custom server for correct MPA routing
+# Start custom Express server for SPA/MPA routing and /healthz
 CMD ["npm", "start"]

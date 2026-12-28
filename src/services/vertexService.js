@@ -1,6 +1,6 @@
 /**
  * @module vertexService
- * @description Vertex AI Service Layer — CrowdSense AI New
+ * @description Vertex AI Service Layer - CrowdSense AI
  *
  * This service acts as the integration point for Google Cloud Vertex AI.
  * Currently running in SIMULATION mode — replace the stub body of

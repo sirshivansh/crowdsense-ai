@@ -1,11 +1,14 @@
 <p align="center">
-  <h1 align="center">CrowdSense AI New</h1>
+  <h1 align="center">CrowdSense AI</h1>
   <p align="center"><strong>Predictive Crowd Intelligence for Live Stadium Operations</strong></p>
 </p>
 
 <p align="center">
-  <a href="https://crowdsense-ai-81506469908.asia-south1.run.app" target="_blank"><strong>🌐 Live Demo (Attendee Map)</strong></a> •
-  <a href="https://crowdsense-ai-81506469908.asia-south1.run.app/admin" target="_blank"><strong>🛡️ Admin Dashboard</strong></a>
+  <a href="https://crowdsense-ai-81506469908.asia-south1.run.app" target="_blank"><strong>Live Demo (Attendee Map)</strong></a> •
+  <a href="https://crowdsense-ai-81506469908.asia-south1.run.app/admin" target="_blank"><strong>Admin Dashboard</strong></a>
+</p>
+<p align="center">
+  <sub><em>Note: The Cloud Run deployment URL may return 503 when the service is paused/scaled down; see Docker &amp; local setup below to run immediately.</em></sub>
 </p>
 
 <p align="center">
