@@ -44,9 +44,15 @@
 
       <select id="admin-scenario-select" class="ui-select" aria-label="Select scenario">
         <option value="normal">Normal Flow</option>
+        <option value="ingress">Ingress Surge</option>
+        <option value="halftime">Halftime Wave</option>
         <option value="peak">Peak Crowd</option>
+        <option value="gate_closure">Gate Closure (A)</option>
+        <option value="medical_hold">Medical Hold</option>
         <option value="emergency">Emergency Evac</option>
       </select>
+
+      <input id="admin-seed-input" class="ui-select mono" type="number" value="2026" min="1" max="999999" style="width: 82px;" title="Deterministic replay seed" aria-label="Replay seed" />
 
       <a href="/index.html" class="nav-link-btn">← Digital Twin</a>
     </div>
@@ -54,7 +60,7 @@
 
   <div class="disclosure-bar" role="status">
     <span class="disclosure-badge">SIMULATED DATA</span>
-    <span>Operations Console runs on the manual Demo Simulator until live Firebase credentials or hardware sensors are connected.</span>
+    <span>Operations Console runs on the manual Demo Simulator until live Firebase credentials or hardware sensors are connected. Overrides sync locally with the Command Center.</span>
   </div>
 
   <main class="workspace admin-workspace">
@@ -98,7 +104,7 @@
           <span class="kpi-tag">+9s</span>
         </div>
         <div class="kpi-value mono" id="kpi-risk-zones">0</div>
-        <div class="kpi-sub" id="kpi-engine-label">Engine: Local WRC</div>
+        <div class="kpi-sub" id="kpi-engine-label">Engine: local-wrc</div>
       </div>
     </section>
 
@@ -110,7 +116,7 @@
             <span class="kicker">Historical &amp; Forecast</span>
             <h2 class="card-heading">Average Density + 3-Step WRC Projection</h2>
           </div>
-          <span class="source-chip" id="admin-engine-chip">Local WRC</span>
+          <span class="source-chip" id="admin-engine-chip">local-wrc</span>
         </div>
         <div class="chart-wrap">
           <canvas id="predictionChart"></canvas>
@@ -136,8 +142,8 @@
       <div class="panel">
         <div class="panel-header-compact">
           <div>
-            <span class="kicker">Zone Monitoring</span>
-            <h2 class="card-heading">Live Zone Status &amp; Trends</h2>
+            <span class="kicker">Zone Monitoring &amp; Overrides</span>
+            <h2 class="card-heading">Live Zone Status &amp; Block Controls</h2>
           </div>
           <span class="kpi-tag">6 ZONES</span>
         </div>
@@ -151,6 +157,7 @@
                 <th>Load Bar</th>
                 <th>Trend</th>
                 <th>Status</th>
+                <th>Override</th>
               </tr>
             </thead>
             <tbody id="zone-table-body"></tbody>
@@ -161,12 +168,42 @@
       <div class="panel" id="alerts-panel">
         <div class="panel-header-compact">
           <div>
-            <span class="kicker">Alert Management</span>
-            <h2 class="card-heading">Simulation Event Alerts</h2>
+            <span class="kicker">Alert Management &amp; Audit</span>
+            <h2 class="card-heading">Escalation Alerts (WATCH / HIGH / CRIT)</h2>
           </div>
-          <button id="btn-clear-acked" class="sim-btn" type="button">Clear Ack'd</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="btn-export-json" class="sim-btn" type="button">JSON</button>
+            <button id="btn-export-csv" class="sim-btn" type="button">CSV</button>
+            <button id="btn-clear-acked" class="sim-btn" type="button">Clear Ack'd</button>
+          </div>
         </div>
         <ul id="alerts-list" class="admin-alerts-list" role="log" aria-live="polite"></ul>
+      </div>
+    </section>
+
+    <!-- Venue & Gate Capacity Overrides -->
+    <section class="panel" aria-label="Venue and gate overrides">
+      <div class="panel-header-compact">
+        <div>
+          <span class="kicker">Ops Admin Parity</span>
+          <h2 class="card-heading">Venue Capacity &amp; Gate Throughput Overrides</h2>
+        </div>
+        <span class="kpi-tag" id="admin-override-status">SYNCED</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end;margin-top:8px;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:#94a3b8;">
+          <span>Venue Capacity Override</span>
+          <input id="override-capacity" class="ui-select mono" type="number" min="500" max="150000" placeholder="60000" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:#94a3b8;">
+          <span>Gate A Cap (pax/hr)</span>
+          <input id="override-gate-a" class="ui-select mono" type="number" min="200" max="20000" value="3000" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:#94a3b8;">
+          <span>Gate B Cap (pax/hr)</span>
+          <input id="override-gate-b" class="ui-select mono" type="number" min="200" max="20000" value="3000" />
+        </label>
+        <button id="btn-apply-overrides" class="sim-btn sim-btn-primary" type="button" style="height:34px;">Apply Overrides</button>
       </div>
     </section>
 

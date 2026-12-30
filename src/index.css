@@ -1,0 +1,160 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: 'Chakra Petch', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Light Mode — Machined Silver-Ceramic Aerospace */
+  --bg-canvas: #eef2f6;
+  --bg-surface: #f8fafc;
+  --bg-surface-alt: #e3e9f1;
+  --bg-glass: rgba(248, 250, 252, 0.92);
+  --bg-scrim: rgba(238, 242, 246, 0.92);
+  --bg-scrim-mid: rgba(238, 242, 246, 0.62);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(8, 145, 178, 0.42);
+  --text-primary: #0b1220;
+  --text-secondary: #334155;
+  --text-muted: #526277;
+  --accent-primary: #0369a1;
+  --accent-cyan: #0891b2;
+  --accent-amber: #b45309;
+  --accent-glow: rgba(8, 145, 178, 0.12);
+  --status-clear: #059669;
+  --status-moderate: #b45309;
+  --status-high: #dc2626;
+}
+
+.dark {
+  /* Dark Mode — RetroFusion Obsidian-Slate Telemetry */
+  --bg-canvas: #090d16;
+  --bg-surface: #0e1420;
+  --bg-surface-alt: #141c2c;
+  --bg-glass: rgba(9, 13, 22, 0.90);
+  --bg-scrim: rgba(9, 13, 22, 0.94);
+  --bg-scrim-mid: rgba(9, 13, 22, 0.66);
+  --border-subtle: rgba(164, 186, 214, 0.14);
+  --border-strong: rgba(44, 224, 232, 0.42);
+  --text-primary: #edf2f8;
+  --text-secondary: #b5c3d6;
+  --text-muted: #7f91aa;
+  --accent-primary: #0ea5b7;
+  --accent-cyan: #2ce0e8;
+  --accent-amber: #f5a623;
+  --accent-glow: rgba(44, 224, 232, 0.12);
+  --status-clear: #18c98f;
+  --status-moderate: #f5a623;
+  --status-high: #f2545b;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-body);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 2px;
+  }
+}
+
+/* Precision RetroFusion hardware panel (crisp 1px borders, no heavy frosted bloat) */
+.cs-panel {
+  background-color: var(--bg-glass);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.cs-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.cs-surface-alt {
+  background-color: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+/* Smooth directional edge scrim behind left-docked narrative typography */
+.cs-left-scrim {
+  background: linear-gradient(
+    90deg,
+    var(--bg-scrim) 0%,
+    var(--bg-scrim-mid) 44%,
+    transparent 82%
+  );
+}
+
+@media (max-width: 767px) {
+  .cs-left-scrim {
+    background: linear-gradient(
+      0deg,
+      var(--bg-scrim) 0%,
+      var(--bg-scrim-mid) 46%,
+      transparent 82%
+    );
+  }
+}
+
+/* Subtle broadcast telemetry scanline grid (ultra-low opacity, never noisy) */
+.cs-tech-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Thin precision scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(127, 145, 170, 0.36);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-cyan);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

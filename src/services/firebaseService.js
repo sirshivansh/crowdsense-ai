@@ -28,12 +28,19 @@ const firebaseConfig = {
   measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || '',
 };
 
+const isDeprecatedProject = firebaseConfig.projectId === 'crowdsense-ai-new';
+
 const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+  !isDeprecatedProject &&
+    firebaseConfig.apiKey &&
+    firebaseConfig.projectId &&
+    firebaseConfig.appId
 );
 
-// Writes are opt-in so open demo tabs do not flood Firestore every 3 seconds.
+// Writes and Installations-backed telemetry (Analytics/Performance) are opt-in
+// so demo tabs and restricted API keys do not trigger 403 Installations errors.
 const WRITES_ENABLED = env.VITE_ENABLE_FIREBASE_WRITES === 'true';
+const TELEMETRY_ENABLED = env.VITE_ENABLE_FIREBASE_TELEMETRY === 'true';
 
 // Throttling / deduplication windows (ms)
 export const CROWD_WRITE_INTERVAL_MS = 30_000;
@@ -46,6 +53,12 @@ let analytics = null;
 let perf = null;
 let currentUserId = null;
 
+if (isDeprecatedProject && typeof window !== 'undefined') {
+  console.warn(
+    '[Firebase] Skipping initialization for deprecated project "crowdsense-ai-new". Update VITE_FIREBASE_* environment variables to "crowdsense-ai-7d584".'
+  );
+}
+
 if (isFirebaseConfigured) {
   try {
     app = initializeApp(firebaseConfig);
@@ -55,7 +68,7 @@ if (isFirebaseConfigured) {
     console.warn('[Firebase] Initialization failed:', e.message);
   }
 
-  if (app && typeof window !== 'undefined') {
+  if (app && typeof window !== 'undefined' && TELEMETRY_ENABLED) {
     if (firebaseConfig.measurementId) {
       try {
         analytics = getAnalytics(app);
@@ -332,5 +345,142 @@ export const firebaseService = {
     } catch (e) {
       console.warn('[Google Analytics] Event logging error:', e.message);
     }
+  },
+
+  /**
+   * Saves a shareable scenario or evacuation plan (opt-in Firestore, graceful localStorage fallback).
+   * @param {{ title: string, venueId: string, mode: string, seed?: number, destinationId?: string, routeProfile?: string, note?: string }} plan
+   * @returns {Promise<{ id: string, storedIn: 'firestore'|'local', createdAt: string } & object>}
+   */
+  async saveScenarioPlan(plan) {
+    const cleanPlan = {
+      id: `plan_${Date.now()}`,
+      title: String(plan?.title || 'Saved Evac Plan').trim().slice(0, 80),
+      venueId: String(plan?.venueId || 'main_stadium').slice(0, 40),
+      mode: String(plan?.mode || 'normal').slice(0, 32),
+      seed: Number.isFinite(Number(plan?.seed)) ? Math.floor(Number(plan.seed)) : 2026,
+      destinationId: String(plan?.destinationId || 'gate_a').slice(0, 32),
+      routeProfile: String(plan?.routeProfile || 'fastest').slice(0, 24),
+      note: String(plan?.note || '').trim().slice(0, 240),
+      createdAt: new Date().toISOString(),
+      storedIn: 'local',
+    };
+
+    if (db && WRITES_ENABLED && currentUserId) {
+      try {
+        const ref = await addDoc(collection(db, 'savedPlans'), {
+          ...cleanPlan,
+          sessionId: currentUserId,
+          timestamp: serverTimestamp(),
+        });
+        cleanPlan.id = ref.id;
+        cleanPlan.storedIn = 'firestore';
+        return cleanPlan;
+      } catch (e) {
+        console.warn('[Firebase] saveScenarioPlan fallback to local:', e.message);
+      }
+    }
+
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const existing = JSON.parse(window.localStorage.getItem('crowdsense-saved-plans') || '[]');
+        const next = [cleanPlan, ...(Array.isArray(existing) ? existing : [])].slice(0, 25);
+        window.localStorage.setItem('crowdsense-saved-plans', JSON.stringify(next));
+      } catch {
+        // Ignore quota errors
+      }
+    }
+    return cleanPlan;
+  },
+
+  /**
+   * Loads saved scenario/evac plans (opt-in Firestore or localStorage fallback).
+   * @param {number} [count=10]
+   */
+  async loadScenarioPlans(count = 10) {
+    const safeCount = Math.max(1, Math.min(25, Math.floor(Number(count) || 10)));
+    if (db && currentUserId) {
+      try {
+        const q = query(collection(db, 'savedPlans'), orderBy('timestamp', 'desc'), limit(safeCount));
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({ id: d.id, ...d.data(), storedIn: 'firestore' }));
+      } catch {
+        // Fall through to local cache
+      }
+    }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = JSON.parse(window.localStorage.getItem('crowdsense-saved-plans') || '[]');
+        return Array.isArray(raw) ? raw.slice(0, safeCount) : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  },
+
+  /**
+   * Saves an operator log note (opt-in Firestore or localStorage fallback).
+   * @param {string} text
+   * @param {string} [author='Operator']
+   */
+  async saveOperatorNote(text, author = 'Operator') {
+    const clean = String(text || '').trim().slice(0, 280);
+    if (!clean) return null;
+    const entry = {
+      id: `note_${Date.now()}`,
+      text: clean,
+      author: String(author || 'Operator').slice(0, 40),
+      createdAt: new Date().toISOString(),
+      storedIn: 'local',
+    };
+
+    if (db && WRITES_ENABLED && currentUserId) {
+      try {
+        const ref = await addDoc(collection(db, 'operatorNotes'), {
+          ...entry,
+          sessionId: currentUserId,
+          timestamp: serverTimestamp(),
+        });
+        entry.id = ref.id;
+        entry.storedIn = 'firestore';
+        return entry;
+      } catch (e) {
+        console.warn('[Firebase] saveOperatorNote fallback to local:', e.message);
+      }
+    }
+
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const existing = JSON.parse(window.localStorage.getItem('crowdsense-operator-notes') || '[]');
+        const next = [entry, ...(Array.isArray(existing) ? existing : [])].slice(0, 30);
+        window.localStorage.setItem('crowdsense-operator-notes', JSON.stringify(next));
+      } catch {
+        // Ignore quota errors
+      }
+    }
+    return entry;
+  },
+
+  async loadOperatorNotes(count = 15) {
+    const safeCount = Math.max(1, Math.min(30, Math.floor(Number(count) || 15)));
+    if (db && currentUserId) {
+      try {
+        const q = query(collection(db, 'operatorNotes'), orderBy('timestamp', 'desc'), limit(safeCount));
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({ id: d.id, ...d.data(), storedIn: 'firestore' }));
+      } catch {
+        // Fall through
+      }
+    }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = JSON.parse(window.localStorage.getItem('crowdsense-operator-notes') || '[]');
+        return Array.isArray(raw) ? raw.slice(0, safeCount) : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
   },
 };

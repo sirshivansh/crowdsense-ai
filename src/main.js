@@ -473,69 +473,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     densityChart.update('none');
   }
 
-  // ── Route & 3D Digital Twin Mode Controls
+  // ── Route Mode Controls
   const btnHeatmap = document.getElementById('btn-heatmap');
   const btnRouting = document.getElementById('btn-routing');
-  const btnView3D = document.getElementById('btn-view-3d');
-  const stadium3DRoot = document.getElementById('stadium-3d-root');
-  const stadiumSvg = document.getElementById('stadium-svg');
   const routeBadge = document.getElementById('route-mode-badge');
   const btnClearRoute = document.getElementById('btn-clear-route');
   const mapBackBtn = document.getElementById('map-back-btn');
   const findRouteBtn = document.getElementById('find-route-btn');
   const routeMeta = document.getElementById('route-meta');
 
-  let stadium3DHandle = null;
-  let view3DActive = false;
-  let lastRouteState = null;
-
-  async function enable3DMode() {
-    if (!stadium3DRoot) return;
-    view3DActive = true;
-    btnView3D?.classList.add('active');
-    btnView3D?.setAttribute('aria-pressed', 'true');
-    btnHeatmap?.classList.remove('active');
-    btnHeatmap?.setAttribute('aria-pressed', 'false');
-    stadium3DRoot.classList.remove('hidden');
-    stadiumSvg?.classList.add('hidden');
-
-    if (!stadium3DHandle) {
-      try {
-        const mod = await import('./mountStadium3D.tsx');
-        stadium3DHandle = mod.mountStadium3D(stadium3DRoot, {
-          onFallbackTo2D: () => disable3DMode(),
-          onInspectZone: (zoneId) => heatmap.openSidebar(zoneId),
-        });
-        if (lastRouteState) {
-          stadium3DHandle.setRoute(lastRouteState.pathIds, lastRouteState.entersBlocked);
-        }
-      } catch (err) {
-        console.error('[Stadium3D] Failed to load 3D module:', err);
-        showAlertBanner('3D view could not be loaded. Staying on 2D Digital Twin.');
-        disable3DMode();
-      }
-    }
-  }
-
-  function disable3DMode() {
-    view3DActive = false;
-    btnView3D?.classList.remove('active');
-    btnView3D?.setAttribute('aria-pressed', 'false');
-    stadium3DRoot?.classList.add('hidden');
-    stadiumSvg?.classList.remove('hidden');
-    if (!btnRouting?.classList.contains('active')) {
-      btnHeatmap?.classList.add('active');
-      btnHeatmap?.setAttribute('aria-pressed', 'true');
-    }
-  }
-
   function disableRouteMode() {
-    lastRouteState = null;
-    stadium3DHandle?.clearRoute();
-    if (!view3DActive) {
-      btnHeatmap?.classList.add('active');
-      btnHeatmap?.setAttribute('aria-pressed', 'true');
-    }
+    btnHeatmap?.classList.add('active');
+    btnHeatmap?.setAttribute('aria-pressed', 'true');
     btnRouting?.classList.remove('active');
     btnRouting?.setAttribute('aria-pressed', 'false');
     document.getElementById('heatmap-layer')?.classList.remove('heatmap-dimmed');
@@ -552,10 +501,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   function enableRouteMode() {
     btnRouting?.classList.add('active');
     btnRouting?.setAttribute('aria-pressed', 'true');
-    if (!view3DActive) {
-      btnHeatmap?.classList.remove('active');
-      btnHeatmap?.setAttribute('aria-pressed', 'false');
-    }
+    btnHeatmap?.classList.remove('active');
+    btnHeatmap?.setAttribute('aria-pressed', 'false');
     document.getElementById('heatmap-layer')?.classList.add('heatmap-dimmed');
     document.getElementById('route-layer')?.classList.remove('hidden');
     routeBadge?.classList.remove('hidden');
@@ -592,15 +539,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (prevEnd) endSel.value = prevEnd;
   }
 
-  btnHeatmap?.addEventListener('click', () => {
-    disable3DMode();
-    disableRouteMode();
-  });
-  btnRouting?.addEventListener('click', () => {
-    disable3DMode();
-    enableRouteMode();
-  });
-  btnView3D?.addEventListener('click', () => enable3DMode());
+  btnHeatmap?.addEventListener('click', disableRouteMode);
+  btnRouting?.addEventListener('click', enableRouteMode);
   btnClearRoute?.addEventListener('click', disableRouteMode);
   mapBackBtn?.addEventListener('click', disableRouteMode);
 
@@ -627,9 +567,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       showAlertBanner('No valid route available between those locations.');
       return;
     }
-
-    lastRouteState = { pathIds: meta.pathIds, entersBlocked: meta.entersBlocked };
-    stadium3DHandle?.setRoute(meta.pathIds, meta.entersBlocked);
 
     firebaseService.logAnalyticsEvent('route_calculated', {
       start,

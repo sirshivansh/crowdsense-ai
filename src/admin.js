@@ -46,6 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnPause = document.getElementById('admin-btn-pause');
   const btnReset = document.getElementById('admin-btn-reset');
   const scenarioSelect = document.getElementById('admin-scenario-select');
+  const seedInput = document.getElementById('admin-seed-input');
   const statusPill = document.getElementById('admin-sim-status');
   const statusText = document.getElementById('admin-sim-status-text');
 
@@ -63,11 +64,56 @@ document.addEventListener('DOMContentLoaded', () => {
   const zoneTableBody = document.getElementById('zone-table-body');
   const alertsList = document.getElementById('alerts-list');
   const btnClearAcked = document.getElementById('btn-clear-acked');
+  const btnExportJson = document.getElementById('btn-export-json');
+  const btnExportCsv = document.getElementById('btn-export-csv');
   const integrationGrid = document.getElementById('integration-grid');
 
-  // Managed alert items (created ONLY from real simulator alerts/events — zero fakes!)
+  const inputCap = document.getElementById('override-capacity');
+  const inputGateA = document.getElementById('override-gate-a');
+  const inputGateB = document.getElementById('override-gate-b');
+  const btnApplyOverrides = document.getElementById('btn-apply-overrides');
+  const overrideStatus = document.getElementById('admin-override-status');
+
+  // Managed alert items (created ONLY from real simulator alerts/events)
   let managedAlerts = [];
   let alertSeq = 0;
+
+  function safeCsvCell(value) {
+    let str = String(value ?? '');
+    // Neutralize CSV formula injection (CWE-1236)
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+
+  function triggerDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // Hydrate persisted overrides if present
+  try {
+    const raw = window.localStorage.getItem('crowdsense-ops-overrides');
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') {
+        simulator.applyOverrides(saved, false);
+        if (inputCap && saved.capacity) inputCap.value = String(saved.capacity);
+        if (inputGateA && saved.gateCapA) inputGateA.value = String(saved.gateCapA);
+        if (inputGateB && saved.gateCapB) inputGateB.value = String(saved.gateCapB);
+      }
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
 
   // Charts
   const predCanvas = document.getElementById('predictionChart');
@@ -212,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const pct = Math.round(zone.density * 100);
       const history = simulator.state.zoneHistories?.[zone.id] || simulator.state.historicalDensity;
       const trend = CongestionPredictor.getTrendAnalysis(history);
-      const isBlocked = simulator.mode === 'emergency' && simulator.blockedZones.has(zone.id);
+      const isBlocked = simulator.blockedZones.has(zone.id);
 
       const tdName = document.createElement('td');
       tdName.textContent = zone.name;
@@ -237,7 +283,7 @@ document.addEventListener('DOMContentLoaded', () => {
       tdBar.appendChild(barBg);
 
       const tdTrend = document.createElement('td');
-      tdTrend.textContent = trend.message;
+      tdTrend.textContent = `${trend.message} (${trend.driftStatus})`;
       tdTrend.className = 'cell-muted';
 
       const tdStatus = document.createElement('td');
@@ -252,6 +298,9 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (zone.density >= 0.75) {
         badge.classList.add('badge-danger');
         badge.textContent = 'HIGH';
+      } else if (zone.density >= 0.65) {
+        badge.classList.add('badge-warning');
+        badge.textContent = 'WATCH';
       } else if (zone.density >= 0.45) {
         badge.classList.add('badge-warning');
         badge.textContent = 'MODERATE';
@@ -261,7 +310,18 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       tdStatus.appendChild(badge);
 
-      tr.append(tdName, tdType, tdDensity, tdBar, tdTrend, tdStatus);
+      const tdToggle = document.createElement('td');
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'ack-btn';
+      toggleBtn.textContent = isBlocked ? 'Reopen' : 'Block';
+      toggleBtn.addEventListener('click', () => {
+        simulator.toggleZoneBlocked(zone.id);
+        if (overrideStatus) overrideStatus.textContent = 'UPDATED';
+      });
+      tdToggle.appendChild(toggleBtn);
+
+      tr.append(tdName, tdType, tdDensity, tdBar, tdTrend, tdStatus, tdToggle);
       zoneTableBody.appendChild(tr);
     });
   }
@@ -283,7 +343,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (managedAlerts.length === 0) {
       const li = document.createElement('li');
       li.className = 'admin-alert-empty';
-      li.textContent = 'No alerts recorded yet. Start the simulation or trigger a scenario to generate real threshold events.';
+      li.textContent = 'No alerts recorded yet. Start the simulation or trigger a scenario to generate escalation events.';
       alertsList.appendChild(li);
       return;
     }
@@ -293,13 +353,31 @@ document.addEventListener('DOMContentLoaded', () => {
       li.className = `admin-alert-item ${alert.acknowledged ? 'is-acked' : ''}`;
 
       const info = document.createElement('div');
+      const meta = document.createElement('div');
+      meta.style.display = 'flex';
+      meta.style.gap = '8px';
+      meta.style.alignItems = 'center';
+
+      const sev = document.createElement('span');
+      sev.className = `badge ${alert.severity === 'CRITICAL' ? 'badge-danger' : alert.severity === 'HIGH' ? 'badge-warning' : 'badge-neutral'}`;
+      sev.textContent = alert.severity || 'HIGH';
+
       const time = document.createElement('span');
       time.className = 'timeline-time';
       time.textContent = formatTime(alert.timestamp);
+
+      meta.append(sev, time);
+      if (alert.acknowledged && alert.ackedAt) {
+        const ackNote = document.createElement('span');
+        ackNote.className = 'timeline-time';
+        ackNote.textContent = `Ack @ ${formatTime(alert.ackedAt)}`;
+        meta.appendChild(ackNote);
+      }
+
       const msg = document.createElement('p');
       msg.className = 'admin-alert-msg';
       msg.textContent = alert.message;
-      info.append(time, msg);
+      info.append(meta, msg);
 
       const ackBtn = document.createElement('button');
       ackBtn.type = 'button';
@@ -308,6 +386,8 @@ document.addEventListener('DOMContentLoaded', () => {
       ackBtn.textContent = alert.acknowledged ? 'Ack’d' : 'Acknowledge';
       ackBtn.addEventListener('click', () => {
         alert.acknowledged = true;
+        alert.ackedAt = new Date().toISOString();
+        alert.ackedBy = 'OpsAdmin';
         renderAlerts();
       });
 
@@ -324,27 +404,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const cards = [
       {
         name: 'Demo Simulator',
-        status: simulator.status.toUpperCase(),
+        status: `${simulator.status.toUpperCase()} · #${simulator.seed}`,
         active: simulator.isRunning,
-        detail: 'Manual Start / Pause / Reset synthetic stream.',
+        detail: 'Deterministic seeded replay stream (Start / Pause / Reset).',
       },
       {
         name: 'Local WRC Forecasting',
-        status: 'READY',
+        status: 'local-wrc READY',
         active: true,
-        detail: 'Damped 3-step trend projection with MAD uncertainty bounds.',
+        detail: 'Damped 3-step trend projection with MAD variance band & drift status.',
       },
       {
         name: 'Vertex AI Proxy',
-        status: predictionSource === 'vertex_ai' ? 'CONNECTED' : 'NOT CONFIGURED',
+        status: predictionSource === 'vertex_ai' ? 'vertex CONNECTED' : 'NOT CONFIGURED',
         active: predictionSource === 'vertex_ai',
-        detail: 'Server-side /api/predict returns 503 when GCP env vars are unset.',
+        detail: 'Server-side /api/predict validates schema and exposes fallback telemetry on /healthz.',
       },
       {
         name: 'Firebase Firestore',
         status: fb.connected ? (fb.writesEnabled ? 'RW ENABLED' : 'READ-ONLY') : 'NOT CONFIGURED',
         active: fb.connected,
-        detail: fb.connected ? `Project: ${fb.projectId}` : 'Missing VITE_FIREBASE_* env vars.',
+        detail: fb.connected ? `Project: ${fb.projectId} (plans/notes opt-in)` : 'Missing VITE_FIREBASE_* env vars.',
       },
       {
         name: 'Firebase Auth',
@@ -391,8 +471,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return CongestionPredictor.forecast(h, 3).some((pt) => pt.predictedDensity >= RISK_THRESHOLD);
     }).length;
 
-    if (kpiAttendance) kpiAttendance.textContent = simulator.state.attendance.toLocaleString();
-    if (kpiMode) kpiMode.textContent = `Mode: ${simulator.mode.charAt(0).toUpperCase() + simulator.mode.slice(1)}`;
+    if (kpiAttendance) kpiAttendance.textContent = `${simulator.state.attendance.toLocaleString()} / ${simulator.effectiveCapacity.toLocaleString()}`;
+    if (kpiMode) kpiMode.textContent = `Mode: ${simulator.mode.replace('_', ' ')}`;
     if (kpiDensity) kpiDensity.textContent = `${Math.round(avg * 100)}%`;
     if (kpiDensityLabel) {
       kpiDensityLabel.textContent = avg >= 0.75 ? 'High load' : avg >= 0.45 ? 'Moderate load' : 'Clear flow';
@@ -409,17 +489,21 @@ document.addEventListener('DOMContentLoaded', () => {
     renderZoneTable(zones);
     if (zoneBarChart) {
       zoneBarChart.data.datasets[0].data = zones.map((z) => Math.round(z.density * 100));
-      zoneBarChart.data.datasets[0].backgroundColor = zones.map((z) => barColor(z.density));
+      zoneBarChart.data.datasets[0].backgroundColor = zones.map((z) =>
+        simulator.blockedZones.has(z.id) ? '#64748b' : barColor(z.density)
+      );
       zoneBarChart.update('none');
     }
   }
 
   async function refreshPredictions(history) {
     const analysis = await CongestionPredictor.getAnalysis(history, simulator.state.zones);
-    const isVertex = analysis.source === 'vertex_ai';
-    if (kpiTrendMsg) kpiTrendMsg.textContent = `${analysis.message} (${Math.round(analysis.confidence * 100)}%)`;
-    if (kpiEngineLabel) kpiEngineLabel.textContent = `Engine: ${isVertex ? 'Vertex AI' : 'Local WRC'}`;
-    if (engineChip) engineChip.textContent = isVertex ? 'Vertex AI' : 'Local WRC';
+    const engineLabel = analysis.engine || (analysis.source === 'vertex_ai' ? 'vertex' : 'local-wrc');
+    if (kpiTrendMsg) {
+      kpiTrendMsg.textContent = `${analysis.message} (±${analysis.varianceBandPct ?? 0}% · ${analysis.driftStatus || 'stable'})`;
+    }
+    if (kpiEngineLabel) kpiEngineLabel.textContent = `Engine: ${engineLabel}`;
+    if (engineChip) engineChip.textContent = `${engineLabel} · ${formatTime(analysis.generatedAt)}`;
     renderIntegrations(analysis.source);
 
     if (predictionChart) {
@@ -445,9 +529,41 @@ document.addEventListener('DOMContentLoaded', () => {
   scenarioSelect?.addEventListener('change', (e) => {
     simulator.simulateScenario(e.target.value);
   });
+  seedInput?.addEventListener('change', (e) => {
+    simulator.setSeed(Number(e.target.value) || 2026, true);
+    renderIntegrations('local_wrc');
+  });
+  btnApplyOverrides?.addEventListener('click', () => {
+    const capVal = inputCap?.value ? Number(inputCap.value) : null;
+    const gaVal = inputGateA?.value ? Number(inputGateA.value) : 3000;
+    const gbVal = inputGateB?.value ? Number(inputGateB.value) : 3000;
+    simulator.applyOverrides({ capacity: capVal, gateCapA: gaVal, gateCapB: gbVal });
+    if (overrideStatus) overrideStatus.textContent = 'APPLIED';
+    updateKPIs();
+  });
   btnClearAcked?.addEventListener('click', () => {
     managedAlerts = managedAlerts.filter((a) => !a.acknowledged);
     renderAlerts();
+  });
+  btnExportJson?.addEventListener('click', () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      venue: simulator.state.venueName,
+      mode: simulator.mode,
+      seed: simulator.seed,
+      blockedZones: Array.from(simulator.blockedZones),
+      alerts: managedAlerts,
+    };
+    triggerDownload(`crowdsense-alerts-${Date.now()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  });
+  btnExportCsv?.addEventListener('click', () => {
+    const header = ['id', 'timestamp', 'severity', 'zoneId', 'message', 'acknowledged', 'ackedAt', 'ackedBy'].join(',');
+    const rows = managedAlerts.map((a) =>
+      [a.id, a.timestamp, a.severity || 'HIGH', a.zoneId || '', a.message, a.acknowledged, a.ackedAt || '', a.ackedBy || '']
+        .map(safeCsvCell)
+        .join(',')
+    );
+    triggerDownload(`crowdsense-alerts-${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
   });
 
   // Subscriptions
@@ -458,14 +574,18 @@ document.addEventListener('DOMContentLoaded', () => {
   simulator.on('update:heatmap', () => updateKPIs());
   simulator.on('mode:changed', () => updateKPIs());
   simulator.on('update:predictions', (h) => refreshPredictions(h));
-  simulator.on('alert', (msg) => {
+  simulator.on('alert:structured', (ev) => {
     managedAlerts.unshift({
       id: ++alertSeq,
-      timestamp: new Date().toISOString(),
-      message: msg,
+      timestamp: ev.timestamp || new Date().toISOString(),
+      severity: ev.severity || 'HIGH',
+      zoneId: ev.zoneId || 'stadium',
+      message: ev.message,
       acknowledged: false,
+      ackedAt: null,
+      ackedBy: null,
     });
-    if (managedAlerts.length > 20) managedAlerts.pop();
+    if (managedAlerts.length > 40) managedAlerts.pop();
     renderAlerts();
   });
 
