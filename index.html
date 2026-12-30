@@ -144,8 +144,9 @@
             <p class="panel-subtitle">Click or press Enter on any zone for live breakdown and forecast</p>
           </div>
           <div class="twin-toolbar">
-            <button class="seg-btn active" id="btn-heatmap" type="button" aria-pressed="true">Heatmap</button>
+            <button class="seg-btn active" id="btn-heatmap" type="button" aria-pressed="true">2D Heatmap</button>
             <button class="seg-btn" id="btn-routing" type="button" aria-pressed="false">Routes</button>
+            <button class="seg-btn" id="btn-view-3d" type="button" aria-pressed="false">3D Twin</button>
             <button id="map-back-btn" class="seg-btn hidden" type="button" aria-label="Exit route mode">← Clear Route</button>
           </div>
         </div>
@@ -339,6 +340,7 @@
             <!-- Dynamic Alert Icons -->
             <g id="warning-layer" role="region" aria-label="Zone alerts"></g>
           </svg>
+          <div id="stadium-3d-root" class="stadium-3d-root hidden" aria-label="3D Stadium Digital Twin"></div>
         </div>
 
         <div class="twin-footer">

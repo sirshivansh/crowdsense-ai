@@ -12,12 +12,18 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "chart.js": "^4.4.0",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "express-rate-limit": "^8.3.2",
     "firebase": "^12.12.0",
-    "helmet": "^8.1.0"
+    "helmet": "^8.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.172.0",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "vite": "^6.4.6",
