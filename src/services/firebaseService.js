@@ -20,9 +20,9 @@ const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.
 // access is enforced by firestore.rules and App Check in production.
 const firebaseConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY || '',
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'crowdsense-ai-new.firebaseapp.com',
-  projectId: env.VITE_FIREBASE_PROJECT_ID || 'crowdsense-ai-new',
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'crowdsense-ai-new.firebasestorage.app',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'crowdsense-ai-7d584.firebaseapp.com',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || 'crowdsense-ai-7d584',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'crowdsense-ai-7d584.firebasestorage.app',
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
   appId: env.VITE_FIREBASE_APP_ID || '',
   measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || '',

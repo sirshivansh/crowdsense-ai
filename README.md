@@ -119,7 +119,7 @@ Copy `.env.example` to `.env` for local or containerized runs. Never commit real
 | --- | --- | --- | --- |
 | `PORT` | Server | `8080` | HTTP port for `server.js` |
 | `CORS_ORIGIN` | Server | *(empty — same-origin)* | Comma-separated origin allowlist |
-| `GOOGLE_CLOUD_PROJECT` | Server | `crowdsense-ai-new` | GCP project for Vertex AI proxy |
+| `GOOGLE_CLOUD_PROJECT` | Server | `crowdsense-ai-7d584` | GCP project for Vertex AI proxy |
 | `GOOGLE_CLOUD_REGION` | Server | `asia-south1` | GCP region for Vertex AI & CSP |
 | `VERTEX_ENDPOINT_ID` | Server | *(empty)* | Deployed Vertex AI endpoint ID (enables `/api/predict`) |
 | `VERTEX_ACCESS_TOKEN` | Server | *(empty)* | Optional local bearer token (Cloud Run uses metadata server) |
