@@ -286,7 +286,7 @@ describe('Best Time to Leave (Time-Dependent Dijkstra) & Store Integration', () 
     expect(json).toHaveProperty('alerts');
   });
 
-  it('validates /api/predict schema strictly and exposes telemetry on /healthz', async () => {
+  it('exposes healthy local-wrc engine status on /healthz and removes /api/predict', async () => {
     const app = createApp({});
     const server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -295,30 +295,19 @@ describe('Best Time to Leave (Time-Dependent Dijkstra) & Store Integration', () 
       const addr = server.address();
       const base = `http://127.0.0.1:${addr.port}`;
 
-      // String value inside historicalData must be rejected with 400
-      const badRes = await fetch(`${base}/api/predict`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ historicalData: ['not-a-number', 0.4] }),
-      });
-      expect(badRes.status).toBe(400);
-
-      // Valid payload with unconfigured Vertex returns honest 503 + engine label
-      const unconfRes = await fetch(`${base}/api/predict`, {
+      const predictRes = await fetch(`${base}/api/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ historicalData: [0.3, 0.4, 0.5] }),
       });
-      expect(unconfRes.status).toBe(503);
-      const unconfBody = await unconfRes.json();
-      expect(unconfBody.engine).toBe('local-wrc');
+      expect(predictRes.status).toBe(404);
 
       const healthRes = await fetch(`${base}/healthz`);
       expect(healthRes.status).toBe(200);
       const health = await healthRes.json();
-      expect(health.checks.telemetry.predictRequests).toBe(2);
-      expect(health.checks.telemetry.invalidRequests).toBe(1);
-      expect(health.checks.telemetry.vertexFallbacks).toBe(1);
+      expect(health.status).toBe('healthy');
+      expect(health.checks.engine).toBe('local-wrc');
+      expect(Object.keys(health.checks).sort()).toEqual(['engine', 'memory', 'server']);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

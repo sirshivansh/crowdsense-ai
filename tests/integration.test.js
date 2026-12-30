@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { CongestionPredictor, USE_VERTEX } from '../src/ai/predictor.js';
+import { CongestionPredictor } from '../src/ai/predictor.js';
 import { routeCache } from '../src/utils/cache.js';
 import { Routing } from '../src/components/Routing.js';
 import { simulator } from '../src/simulation/simulator.js';
@@ -26,12 +26,7 @@ vi.mock('../src/simulation/simulator.js', () => {
   };
 });
 
-// Mock Vertex AI service — should not be called when USE_VERTEX is false
-vi.mock('../src/services/vertexService.js', () => ({
-  getPredictionFromVertex: vi.fn().mockResolvedValue(null)
-}));
-
-describe('Integration Tests — Emergency, Vertex, and Routing Pipeline', () => {
+describe('Integration Tests — Emergency and Routing Pipeline', () => {
   let routing;
 
   beforeEach(() => {
@@ -113,20 +108,12 @@ describe('Integration Tests — Emergency, Vertex, and Routing Pipeline', () => 
     expect(result.path[0]).toBe('food_court');
   });
 
-  // ── Vertex AI Fallback ──────────────────────────────────────
+  // ── Local WRC Prediction ────────────────────────────────────
 
-  it('defaults USE_VERTEX to false until explicitly enabled via env', () => {
-    expect(USE_VERTEX).toBe(false);
-  });
-
-  it('falls back honestly to local_wrc when Vertex AI returns null', async () => {
-    const result = await CongestionPredictor.getAnalysis(
-      [0.3, 0.4, 0.5, 0.6],
-      [],
-      { useVertex: true }
-    );
+  it('returns local_wrc analysis with 3-step forecast', async () => {
+    const result = await CongestionPredictor.getAnalysis([0.3, 0.4, 0.5, 0.6]);
     expect(result.source).toBe('local_wrc');
-    expect(result.fallbackReason).toBe('vertex_unavailable');
+    expect(result.engine).toBe('local-wrc');
     expect(result).toHaveProperty('isIncreasing');
     expect(result).toHaveProperty('confidence');
     expect(result).toHaveProperty('message');

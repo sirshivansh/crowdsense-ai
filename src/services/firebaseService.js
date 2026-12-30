@@ -15,17 +15,17 @@ import { getPerformance, trace } from 'firebase/performance';
 
 const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
 
-// Canonical Firebase client configuration resolved from Vite environment variables.
+// Canonical Firebase client configuration resolved from environment variables.
 // Client-side Firebase keys identify the project (they are not admin secrets);
 // access is enforced by firestore.rules and App Check in production.
 const firebaseConfig = {
-  apiKey: env.VITE_FIREBASE_API_KEY || '',
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'crowdsense-ai-7d584.firebaseapp.com',
-  projectId: env.VITE_FIREBASE_PROJECT_ID || 'crowdsense-ai-7d584',
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'crowdsense-ai-7d584.firebasestorage.app',
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: env.VITE_FIREBASE_APP_ID || '',
-  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || '',
+  apiKey: env.FIREBASE_API_KEY || '',
+  authDomain: env.FIREBASE_AUTH_DOMAIN || 'crowdsense-ai-7d584.firebaseapp.com',
+  projectId: env.FIREBASE_PROJECT_ID || 'crowdsense-ai-7d584',
+  storageBucket: env.FIREBASE_STORAGE_BUCKET || 'crowdsense-ai-7d584.firebasestorage.app',
+  messagingSenderId: env.FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: env.FIREBASE_APP_ID || '',
+  measurementId: env.FIREBASE_MEASUREMENT_ID || '',
 };
 
 const isDeprecatedProject = firebaseConfig.projectId === 'crowdsense-ai-new';
@@ -39,8 +39,8 @@ const isFirebaseConfigured = Boolean(
 
 // Writes and Installations-backed telemetry (Analytics/Performance) are opt-in
 // so demo tabs and restricted API keys do not trigger 403 Installations errors.
-const WRITES_ENABLED = env.VITE_ENABLE_FIREBASE_WRITES === 'true';
-const TELEMETRY_ENABLED = env.VITE_ENABLE_FIREBASE_TELEMETRY === 'true';
+const WRITES_ENABLED = env.ENABLE_FIREBASE_WRITES === 'true';
+const TELEMETRY_ENABLED = env.ENABLE_FIREBASE_TELEMETRY === 'true';
 
 // Throttling / deduplication windows (ms)
 export const CROWD_WRITE_INTERVAL_MS = 30_000;
@@ -55,7 +55,7 @@ let currentUserId = null;
 
 if (isDeprecatedProject && typeof window !== 'undefined') {
   console.warn(
-    '[Firebase] Skipping initialization for deprecated project "crowdsense-ai-new". Update VITE_FIREBASE_* environment variables to "crowdsense-ai-7d584".'
+    '[Firebase] Skipping initialization for deprecated project "crowdsense-ai-new". Update FIREBASE_* environment variables to "crowdsense-ai-7d584".'
   );
 }
 
@@ -242,7 +242,7 @@ export const firebaseService = {
     if (!db || !WRITES_ENABLED || !currentUserId) return;
 
     try {
-      const allowedSources = ['local_wrc', 'vertex_ai', 'operator'];
+      const allowedSources = ['local_wrc', 'operator'];
       const payload = {
         isIncreasing: Boolean(prediction.isIncreasing),
         confidence: Math.max(0, Math.min(1, Number(prediction.confidence) || 0)),

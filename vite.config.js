@@ -3,6 +3,7 @@ import { resolve } from 'path';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  envPrefix: ['FIREBASE_', 'ENABLE_'],
   plugins: [tailwindcss()],
   esbuild: {
     jsx: 'automatic',

@@ -396,7 +396,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function renderIntegrations(predictionSource = 'local_wrc') {
+  function renderIntegrations() {
     if (!integrationGrid) return;
     integrationGrid.textContent = '';
 
@@ -415,16 +415,10 @@ document.addEventListener('DOMContentLoaded', () => {
         detail: 'Damped 3-step trend projection with MAD variance band & drift status.',
       },
       {
-        name: 'Vertex AI Proxy',
-        status: predictionSource === 'vertex_ai' ? 'vertex CONNECTED' : 'NOT CONFIGURED',
-        active: predictionSource === 'vertex_ai',
-        detail: 'Server-side /api/predict validates schema and exposes fallback telemetry on /healthz.',
-      },
-      {
         name: 'Firebase Firestore',
         status: fb.connected ? (fb.writesEnabled ? 'RW ENABLED' : 'READ-ONLY') : 'NOT CONFIGURED',
         active: fb.connected,
-        detail: fb.connected ? `Project: ${fb.projectId} (plans/notes opt-in)` : 'Missing VITE_FIREBASE_* env vars.',
+        detail: fb.connected ? `Project: ${fb.projectId} (plans/notes opt-in)` : 'Missing FIREBASE_* env vars.',
       },
       {
         name: 'Firebase Auth',
@@ -497,14 +491,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function refreshPredictions(history) {
-    const analysis = await CongestionPredictor.getAnalysis(history, simulator.state.zones);
-    const engineLabel = analysis.engine || (analysis.source === 'vertex_ai' ? 'vertex' : 'local-wrc');
+    const analysis = await CongestionPredictor.getAnalysis(history);
+    const engineLabel = analysis.engine || 'local-wrc';
     if (kpiTrendMsg) {
       kpiTrendMsg.textContent = `${analysis.message} (±${analysis.varianceBandPct ?? 0}% · ${analysis.driftStatus || 'stable'})`;
     }
     if (kpiEngineLabel) kpiEngineLabel.textContent = `Engine: ${engineLabel}`;
     if (engineChip) engineChip.textContent = `${engineLabel} · ${formatTime(analysis.generatedAt)}`;
-    renderIntegrations(analysis.source);
+    renderIntegrations();
 
     if (predictionChart) {
       const series = buildChartSeries(history, analysis.forecast || []);

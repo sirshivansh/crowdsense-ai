@@ -1,14 +1,7 @@
 import { create } from 'zustand';
 
 export type ThemeMode = 'dark' | 'light';
-export type DashboardTab =
-  | 'dashboard'
-  | 'twin'
-  | 'analytics'
-  | 'alerts'
-  | 'predictions'
-  | 'facilities'
-  | 'settings';
+export type DashboardTab = 'overview' | 'planner' | 'gates' | 'alerts';
 
 export interface LayerVisibility {
   exterior: boolean;   // L0
@@ -109,7 +102,7 @@ export const useScrollStore = create<ScrollStoreState>((set, get) => ({
   freeOrbit: false,
   dockExpanded: false,
   chatOpen: false,
-  activeDashTab: 'dashboard',
+  activeDashTab: 'overview',
   reducedMotion: false,
   webglError: null,
 

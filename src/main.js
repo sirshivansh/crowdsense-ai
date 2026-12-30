@@ -151,16 +151,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     pill.append(dot, document.createTextNode(` ${label}: ${text}`));
   }
 
-  function refreshServiceHealth(predictionSource = 'local_wrc') {
+  function refreshServiceHealth() {
     const fb = firebaseService.getStatus();
     setStatusPill('status-firebase-pill', 'Firebase', fb.connected, fb.connected ? (fb.writesEnabled ? 'RW' : 'RO') : 'OFF');
     setStatusPill('status-analytics-pill', 'Analytics', fb.analyticsActive, fb.analyticsActive ? 'ON' : 'OFF');
     setStatusPill('status-auth-pill', 'Auth', fb.authenticated, fb.authenticated ? 'OK' : 'OFF');
-    setStatusPill('status-vertex-pill', 'AI', true, predictionSource === 'vertex_ai' ? 'Vertex' : 'WRC');
+    setStatusPill('status-engine-pill', 'AI', true, 'WRC');
     const sourceChip = document.getElementById('ai-source-chip');
-    if (sourceChip) sourceChip.textContent = predictionSource === 'vertex_ai' ? 'Vertex AI' : 'Local WRC';
+    if (sourceChip) sourceChip.textContent = 'Local WRC';
     const engineSub = document.getElementById('kpi-engine-sub');
-    if (engineSub) engineSub.textContent = `Engine: ${predictionSource === 'vertex_ai' ? 'Vertex AI' : 'Local WRC'}`;
+    if (engineSub) engineSub.textContent = 'Engine: Local WRC';
   }
 
   // ── Toast Overlay (XSS-safe textContent)
@@ -682,8 +682,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   simulator.on('update:predictions', async (history) => {
-    const analysis = await CongestionPredictor.getAnalysis(history, simulator.state.zones);
-    refreshServiceHealth(analysis.source);
+    const analysis = await CongestionPredictor.getAnalysis(history);
+    refreshServiceHealth();
     updateDensityChart(history, analysis.forecast);
     if (simulator.isRunning && analysis.isIncreasing && analysis.confidence > 0.6) {
       firebaseService.logPrediction(analysis);
@@ -720,11 +720,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateSimulationControls(simulator.status);
   updateSourceBanner(DATA_SOURCES[simulator.dataSource]);
   renderTimeline();
-  refreshServiceHealth('local_wrc');
+  refreshServiceHealth();
 
   // Firebase Auth check (non-blocking; degrades cleanly when unconfigured)
   onAuthChanged(() => {
-    refreshServiceHealth('local_wrc');
+    refreshServiceHealth();
     updateSourceBanner(DATA_SOURCES[simulator.dataSource]);
   });
   await initAuth();

@@ -11,7 +11,7 @@ RUN npm ci
 # Copy application source
 COPY . .
 
-# Build Vite multi-page bundle (index.html + admin.html)
+# Build multi-page production bundle (index.html + admin.html)
 RUN npm run build
 
 # Expose Cloud Run default port

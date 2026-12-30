@@ -4,19 +4,7 @@
  * Implements:
  *   - Weighted Rate of Change (WRC) trend detection
  *   - Multi-step damped density forecasting with MAD uncertainty bounds
- *   - Optional server-proxied Vertex AI inference with honest fallback reporting
  */
-import { getPredictionFromVertex } from '../services/vertexService.js';
-
-const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
-
-/**
- * Vertex AI remote inference is opt-in (enable with VITE_ENABLE_VERTEX=true
- * once the server proxy has GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_REGION, and
- * VERTEX_ENDPOINT_ID configured).
- */
-export const USE_VERTEX = env.VITE_ENABLE_VERTEX === 'true';
-
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export class CongestionPredictor {
@@ -166,15 +154,12 @@ export class CongestionPredictor {
   }
 
   /**
-   * Async analysis: attempts Vertex AI only when USE_VERTEX (or options.useVertex) is true,
-   * and ALWAYS reports the actual engine that produced the result ('vertex_ai' vs 'local_wrc').
+   * Async analysis wrapper returning the local WRC forecast and trend telemetry.
    *
    * @param {number[]} historicalData
-   * @param {object[]} [zones=[]]
-   * @param {{ useVertex?: boolean }} [options]
    * @returns {Promise<object>}
    */
-  static async getAnalysis(historicalData, zones = [], options = {}) {
+  static async getAnalysis(historicalData) {
     const generatedAt = new Date().toISOString();
     if (!Array.isArray(historicalData)) {
       return {
@@ -188,38 +173,6 @@ export class CongestionPredictor {
         generatedAt,
         varianceBandPct: 0,
         driftStatus: 'stable',
-      };
-    }
-
-    const tryVertex = options.useVertex ?? USE_VERTEX;
-    if (tryVertex) {
-      const vertexResult = await getPredictionFromVertex({ historicalData, zones });
-      if (vertexResult && vertexResult.source === 'vertex_ai') {
-        const fc =
-          vertexResult.forecast && vertexResult.forecast.length > 0
-            ? vertexResult.forecast
-            : this.forecast(historicalData, 3);
-        const spread =
-          fc.length > 0
-            ? Math.round(((fc[fc.length - 1].upperBound - fc[fc.length - 1].lowerBound) / 2) * 100)
-            : 4;
-        return {
-          ...vertexResult,
-          forecast: fc,
-          source: 'vertex_ai',
-          engine: 'vertex',
-          generatedAt: vertexResult.generatedAt || generatedAt,
-          varianceBandPct: vertexResult.varianceBandPct ?? spread,
-          driftStatus: vertexResult.driftStatus || (vertexResult.isIncreasing ? 'rising' : 'stable'),
-        };
-      }
-
-      const fallback = this.getTrendAnalysis(historicalData);
-      return {
-        ...fallback,
-        source: 'local_wrc',
-        engine: 'local-wrc',
-        fallbackReason: 'vertex_unavailable',
       };
     }
 

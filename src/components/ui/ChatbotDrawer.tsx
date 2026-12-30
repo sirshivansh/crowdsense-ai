@@ -38,7 +38,7 @@ export function ChatbotDrawer() {
         type="button"
         onClick={() => setChatOpen(true)}
         aria-label="Open stadium assistant"
-        className="fixed bottom-4 right-4 z-40 h-9 px-3.5 rounded-[4px] font-mono uppercase tracking-wider font-semibold text-[11px] text-white flex items-center gap-2 shadow-xl cursor-pointer transition-opacity hover:opacity-90"
+        className="fixed bottom-5 right-5 z-40 h-9 px-4 rounded-[4px] font-mono uppercase tracking-wider font-semibold text-[11px] text-white flex items-center gap-2 shadow-2xl cursor-pointer transition-opacity hover:opacity-90 border border-white/15"
         style={{ backgroundColor: mode === 'emergency' ? '#c9333c' : 'var(--accent-primary)' }}
       >
         <MessageSquare size={13} />

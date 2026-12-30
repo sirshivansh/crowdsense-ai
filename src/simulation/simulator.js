@@ -15,7 +15,7 @@ export const DATA_SOURCES = Object.freeze({
     label: 'Live Firebase Data',
     badge: 'NOT CONFIGURED',
     available: false,
-    description: 'Requires VITE_FIREBASE_* credentials and an authenticated Firestore feed.',
+    description: 'Requires FIREBASE_* credentials and an authenticated Firestore feed.',
   },
   real_sensors: {
     id: 'real_sensors',

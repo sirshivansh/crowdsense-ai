@@ -17,7 +17,7 @@ export function TopNav() {
     <header
       className="fixed top-0 left-0 right-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 border-b transition-colors"
       style={{
-        backgroundColor: 'var(--bg-glass)',
+        backgroundColor: 'var(--bg-surface)',
         borderColor: isEmergency ? 'rgba(242, 84, 91, 0.6)' : 'var(--border-subtle)',
       }}
     >

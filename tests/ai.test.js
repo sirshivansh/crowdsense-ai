@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CongestionPredictor } from '../src/ai/predictor.js';
-import * as vertexService from '../src/services/vertexService.js';
 
 describe('CongestionPredictor Logic', () => {
   beforeEach(() => {
@@ -83,25 +82,10 @@ describe('CongestionPredictor Logic', () => {
     expect(CongestionPredictor.getTrendAnalysis([0.1, 0.2, 0.8]).message).toBe('Severe spike expected.');
   });
 
-  it('reports source: local_wrc when Vertex AI is unavailable', async () => {
-    vi.spyOn(vertexService, 'getPredictionFromVertex').mockResolvedValue(null);
-    const result = await CongestionPredictor.getAnalysis([0.3, 0.4, 0.5], [], { useVertex: true });
+  it('returns local WRC engine metadata from getAnalysis', async () => {
+    const result = await CongestionPredictor.getAnalysis([0.3, 0.4, 0.5]);
     expect(result.source).toBe('local_wrc');
-    expect(result.fallbackReason).toBe('vertex_unavailable');
-  });
-
-  it('reports source: vertex_ai only when remote Vertex AI returns a valid response', async () => {
-    vi.spyOn(vertexService, 'getPredictionFromVertex').mockResolvedValue({
-      isIncreasing: true,
-      confidence: 0.91,
-      message: 'Remote model spike forecast.',
-      trendScore: 0.05,
-      forecast: [],
-      source: 'vertex_ai',
-    });
-    const result = await CongestionPredictor.getAnalysis([0.3, 0.4, 0.5], [], { useVertex: true });
-    expect(result.source).toBe('vertex_ai');
-    expect(result.confidence).toBe(0.91);
+    expect(result.engine).toBe('local-wrc');
     expect(result.forecast).toHaveLength(3);
   });
 });

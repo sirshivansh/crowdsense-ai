@@ -75,12 +75,12 @@ export interface CameraKeyframe {
  * never collide. No camera pose passes close to exterior signage.
  */
 export const CAMERA_KEYFRAMES: readonly CameraKeyframe[] = Object.freeze([
-  // Scene 01: Hero Reveal — stadium framed slightly right/center-low
+  // Scene 01: Hero Reveal — stadium framed cleanly on the right, clear of left hero copy
   {
     t: 0.0,
-    position: [64, 48, 102],
-    target: [-14, 6, 0],
-    fov: 37,
+    position: [74, 56, 128],
+    target: [-32, 6, 0],
+    fov: 38,
     roofLift: 0,
     roofOpacity: 1,
     facadeOpacity: 0.92,
@@ -90,8 +90,8 @@ export const CAMERA_KEYFRAMES: readonly CameraKeyframe[] = Object.freeze([
   },
   {
     t: 0.13,
-    position: [52, 42, 92],
-    target: [-10, 6, 0],
+    position: [60, 46, 108],
+    target: [-22, 6, 0],
     fov: 38,
     roofLift: 0.08,
     roofOpacity: 0.92,

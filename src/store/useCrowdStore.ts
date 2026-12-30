@@ -88,7 +88,7 @@ export interface PredictionAnalysis {
   trendScore: number;
   forecast: ForecastPoint[];
   source: string;
-  engine?: 'local-wrc' | 'vertex' | string;
+  engine?: 'local-wrc' | string;
   generatedAt?: string;
   varianceBandPct?: number;
   driftStatus?: 'stable' | 'rising' | 'volatile' | 'drifting' | string;
@@ -491,7 +491,7 @@ export const useCrowdStore = create<CrowdStoreState>((set, get) => ({
       set({ ...buildSnapshot(), ...refreshPlan() });
     });
     simulator.on('update:predictions', async (history: number[]) => {
-      const analysis = (await CongestionPredictor.getAnalysis(history, simulator.state.zones)) as PredictionAnalysis;
+      const analysis = (await CongestionPredictor.getAnalysis(history)) as PredictionAnalysis;
       set({
         historicalDensity: [...history],
         prediction: analysis,

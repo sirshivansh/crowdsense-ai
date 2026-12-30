@@ -38,16 +38,16 @@ export function ScrollNarrative() {
   return (
     <div className="relative z-10 pointer-events-none">
       {/* Persistent left-docked / mobile-bottom atmospheric scrim so text never clashes with 3D ribs */}
-      <div className="cs-left-scrim" aria-hidden="true" />
+      <div className="cs-left-scrim fixed inset-0 pointer-events-none -z-10" aria-hidden="true" />
 
       {/* SCENE 01: HERO — THE STADIUM REVEAL */}
       <section
         id="scene-hero"
         className="min-h-[104vh] flex flex-col justify-end md:justify-center px-5 sm:px-10 pt-20 pb-20 md:pb-24"
       >
-        <div className="max-w-md pointer-events-auto">
+        <div className="max-w-md pointer-events-auto cs-hero-shadow">
           <p
-            className="text-[11px] font-mono uppercase tracking-[0.14em] mb-2.5"
+            className="text-[11px] font-mono uppercase tracking-[0.14em] mb-2.5 font-semibold"
             style={{ color: 'var(--accent-cyan)' }}
           >
             01 // Stadium Digital Twin · Simulated
@@ -64,13 +64,13 @@ export function ScrollNarrative() {
           </h1>
           <p
             className="mt-3 text-base sm:text-lg font-medium leading-snug max-w-sm"
-            style={{ color: 'var(--text-secondary)' }}
+            style={{ color: 'var(--text-primary)', opacity: 0.9 }}
           >
             Precision stadium operations, live congestion intelligence, and safe-route orchestration.
           </p>
           <p
-            className="mt-2 text-[11px] font-mono uppercase tracking-[0.18em]"
-            style={{ color: 'var(--text-muted)' }}
+            className="mt-2.5 text-[11px] font-mono uppercase tracking-[0.18em] font-medium"
+            style={{ color: 'var(--text-secondary)' }}
           >
             Predict · Prevent · Protect
           </p>
@@ -339,7 +339,7 @@ export function ScrollNarrative() {
             <button
               type="button"
               onClick={() => {
-                setActiveDashTab('twin');
+                setActiveDashTab('planner');
                 scrollToScene(6);
               }}
               className="px-3.5 py-2 rounded-[4px] text-[11px] font-mono uppercase font-semibold flex items-center gap-1.5 cs-panel cursor-pointer"

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Security } from '../src/utils/security.js';
-import { buildCorsOptions, getVertexConfig } from '../server.js';
+import { buildCorsOptions } from '../server.js';
 import {
   firebaseService,
   CROWD_WRITE_INTERVAL_MS,
@@ -37,7 +37,7 @@ describe('Security Utility', () => {
   });
 });
 
-describe('Server CORS & Vertex Config', () => {
+describe('Server CORS Configuration', () => {
   it('defaults to same-origin only when CORS_ORIGIN is empty', () => {
     const opts = buildCorsOptions('');
     expect(opts.origin).toBe(false);
@@ -58,24 +58,6 @@ describe('Server CORS & Vertex Config', () => {
     expect(allowed).toBe(true);
     opts.origin('https://evil.example.com', (err, ok) => { allowed = ok; });
     expect(allowed).toBe(false);
-  });
-
-  it('reports Vertex as unconfigured when VERTEX_ENDPOINT_ID or project is missing', () => {
-    const cfg = getVertexConfig({ GOOGLE_CLOUD_PROJECT: 'my-proj', GOOGLE_CLOUD_REGION: 'asia-south1' });
-    expect(cfg.configured).toBe(false);
-    expect(cfg.url).toBeNull();
-  });
-
-  it('builds valid Vertex endpoint URL when all required env vars are set', () => {
-    const cfg = getVertexConfig({
-      GOOGLE_CLOUD_PROJECT: 'my-proj',
-      GOOGLE_CLOUD_REGION: 'asia-south1',
-      VERTEX_ENDPOINT_ID: '12345',
-    });
-    expect(cfg.configured).toBe(true);
-    expect(cfg.url).toBe(
-      'https://asia-south1-aiplatform.googleapis.com/v1/projects/my-proj/locations/asia-south1/endpoints/12345:predict'
-    );
   });
 });
 

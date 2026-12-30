@@ -53,7 +53,7 @@ service cloud.firestore {
                 && request.resource.data.confidence >= 0
                 && request.resource.data.confidence <= 1))
         && (!('source' in request.resource.data)
-            || request.resource.data.source in ['local_wrc', 'vertex_ai', 'operator'])
+            || request.resource.data.source in ['local_wrc', 'operator'])
         && (!('message' in request.resource.data)
             || (request.resource.data.message is string
                 && request.resource.data.message.size() <= 240));

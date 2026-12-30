@@ -19,7 +19,7 @@ export function ScrollCameraRig() {
   const freeOrbit = useScrollStore((s) => s.freeOrbit);
   const reducedMotion = useScrollStore((s) => s.reducedMotion);
   const controlsRef = useRef<OrbitControlsImpl>(null);
-  const targetVecRef = useRef(new THREE.Vector3(-12, 6, 0));
+  const targetVecRef = useRef(new THREE.Vector3(-32, 6, 0));
 
   useFrame((_, delta) => {
     if (freeOrbit) return;
