@@ -8,21 +8,10 @@ import cors from 'cors';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
-const PORT = process.env.PORT || 8080;
-
-// ── Structured Cloud Logging ────────────────────────────────────
-// Google Cloud Run / Cloud Logging automatically parses structured JSON
-// written to stdout. This logger produces Cloud Logging-compatible output
-// with severity levels, timestamps, and request metadata.
+/**
+ * Structured Cloud Logging helper (JSON written to stdout for Cloud Run).
+ */
 const cloudLogger = {
-  /**
-   * Logs a structured JSON entry to stdout for Cloud Logging ingestion.
-   *
-   * @param {'INFO'|'WARNING'|'ERROR'|'DEBUG'} severity - Cloud Logging severity level.
-   * @param {string} message - Human-readable log message.
-   * @param {object} [metadata={}] - Additional structured fields for filtering/alerting.
-   */
   log(severity, message, metadata = {}) {
     const entry = {
       severity,
@@ -33,136 +22,287 @@ const cloudLogger = {
     };
     console.log(JSON.stringify(entry));
   },
-
-  info(message, meta)    { this.log('INFO', message, meta); },
-  warn(message, meta)    { this.log('WARNING', message, meta); },
-  error(message, meta)   { this.log('ERROR', message, meta); },
-  debug(message, meta)   { this.log('DEBUG', message, meta); },
+  info(message, meta) { this.log('INFO', message, meta); },
+  warn(message, meta) { this.log('WARNING', message, meta); },
+  error(message, meta) { this.log('ERROR', message, meta); },
 };
 
-// Security middleware: Helmet sets various HTTP headers for protection
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
+/**
+ * Builds strict CORS options from a comma-separated allowlist env var.
+ * Never combines wildcard '*' with credentials: true.
+ *
+ * @param {string} [corsOriginEnv='']
+ * @returns {import('cors').CorsOptions}
+ */
+export function buildCorsOptions(corsOriginEnv = process.env.CORS_ORIGIN || '') {
+  const origins = corsOriginEnv
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
 
-        scriptSrc: [
-          "'self'",
-          "'unsafe-inline'",
-          "https://www.gstatic.com",
-          "https://www.googletagmanager.com"
-        ],
+  if (origins.length === 0) {
+    // Same-origin only by default
+    return { origin: false, credentials: false };
+  }
 
-        connectSrc: [
-          "'self'",
-          "https://firestore.googleapis.com",
-          "https://www.googleapis.com",
-          "https://firebase.googleapis.com",
-          "https://firebaseinstallations.googleapis.com",
-          "https://www.google-analytics.com",
-          "https://us-central1-aiplatform.googleapis.com",
-          "https://identitytoolkit.googleapis.com",
-          "https://securetoken.googleapis.com",
-          "https://firebaseremoteconfig.googleapis.com"
-        ],
+  if (origins.includes('*')) {
+    return {
+      origin: '*',
+      credentials: false,
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+    };
+  }
 
-        styleSrc: [
-          "'self'",
-          "'unsafe-inline'",
-          "https://fonts.googleapis.com"
-        ],
-
-        fontSrc: [
-          "'self'",
-          "https://fonts.gstatic.com"
-        ],
-
-        imgSrc: ["'self'", "data:", "https://www.google-analytics.com"],
-      },
+  return {
+    origin(origin, callback) {
+      if (!origin || origins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
     },
-  })
-);
+    credentials: true,
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  };
+}
 
-// CORS configuration: Allow requests from your domain(s)
-app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+/**
+ * Resolves the GCP region from env, defaulting to asia-south1 (consistent with .env.example).
+ */
+export function getVertexConfig(env = process.env) {
+  const project = (env.GOOGLE_CLOUD_PROJECT || '').trim();
+  const region = (env.GOOGLE_CLOUD_REGION || 'asia-south1').trim();
+  const endpointId = (env.VERTEX_ENDPOINT_ID || '').trim();
+  const accessToken = (env.VERTEX_ACCESS_TOKEN || '').trim();
+  const configured = Boolean(project && region && endpointId);
+  const url = configured
+    ? `https://${region}-aiplatform.googleapis.com/v1/projects/${project}/locations/${region}/endpoints/${endpointId}:predict`
+    : null;
+  return { project, region, endpointId, accessToken, configured, url };
+}
 
-// Rate limiting: Prevent abuse by limiting requests per IP
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per windowMs
-  message: 'Too many requests from this IP, please try again later.',
-  standardHeaders: true, // Return rate limit info in `RateLimit-*` headers
-  legacyHeaders: false, // Disable `X-RateLimit-*` headers
-});
+/**
+ * Obtains a short-lived GCP access token from env or the Cloud Run metadata server.
+ */
+async function getGcpAccessToken(config) {
+  if (config.accessToken) return config.accessToken;
+  try {
+    const res = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.timeout(1500),
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.access_token || null;
+  } catch {
+    return null;
+  }
+}
 
-app.use(limiter);
+/**
+ * Creates the Express application without binding a port (testable).
+ */
+export function createApp(env = process.env) {
+  const app = express();
+  const vertexCfg = getVertexConfig(env);
+  const vertexHost = `https://${vertexCfg.region}-aiplatform.googleapis.com`;
 
-// ── Request logging middleware (Cloud Run compatible) ──────────
-app.use((req, res, next) => {
-  const start = Date.now();
-  res.on('finish', () => {
-    cloudLogger.info(`${req.method} ${req.originalUrl}`, {
-      httpRequest: {
-        requestMethod: req.method,
-        requestUrl: req.originalUrl,
-        status: res.statusCode,
-        userAgent: req.get('User-Agent') || '',
-        latency: `${Date.now() - start}ms`,
-        remoteIp: req.ip,
+  app.set('trust proxy', 1);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://www.gstatic.com', 'https://www.googletagmanager.com'],
+          connectSrc: [
+            "'self'",
+            'https://firestore.googleapis.com',
+            'https://www.googleapis.com',
+            'https://firebase.googleapis.com',
+            'https://firebaseinstallations.googleapis.com',
+            'https://www.google-analytics.com',
+            vertexHost,
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+          imgSrc: ["'self'", 'data:', 'https://www.google-analytics.com'],
+        },
+      },
+    })
+  );
+
+  app.use(cors(buildCorsOptions(env.CORS_ORIGIN || '')));
+  app.use(express.json({ limit: '64kb' }));
+
+  // Separate rate limiters: protect API routes without throttling static assets.
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many API requests, please try again later.' },
+  });
+
+  const healthLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  // Request logging (skip noise for static asset hits)
+  app.use((req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      if (req.path.startsWith('/assets/')) return;
+      cloudLogger.info(`${req.method} ${req.originalUrl}`, {
+        httpRequest: {
+          requestMethod: req.method,
+          requestUrl: req.originalUrl,
+          status: res.statusCode,
+          latency: `${Date.now() - start}ms`,
+        },
+      });
+    });
+    next();
+  });
+
+  // Health check endpoint (Cloud Run / uptime monitors)
+  app.get('/healthz', healthLimiter, (req, res) => {
+    res.status(200).json({
+      status: 'healthy',
+      service: 'crowdsense-ai',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      version: '1.0.0',
+      checks: {
+        server: 'OK',
+        vertexConfigured: vertexCfg.configured,
+        memory: `${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB`,
       },
     });
   });
-  next();
-});
 
-// ── Health check endpoint (required for Cloud Run / GKE) ──────
-// Cloud Run uses this to determine if the container is healthy.
-// Returns system status and uptime for monitoring dashboards.
-app.get('/healthz', (req, res) => {
-  res.status(200).json({
-    status: 'healthy',
-    service: 'crowdsense-ai',
-    uptime: process.uptime(),
-    timestamp: new Date().toISOString(),
-    version: '1.0.0',
-    checks: {
-      server: 'OK',
-      memory: `${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB`,
-    },
+  // Server-side Vertex AI inference proxy.
+  // Never fabricates a Vertex response when unconfigured or unreachable.
+  app.post('/api/predict', apiLimiter, async (req, res) => {
+    const { historicalData, zones } = req.body || {};
+
+    if (!Array.isArray(historicalData) || historicalData.length === 0) {
+      return res.status(400).json({
+        error: 'historicalData must be a non-empty array of numbers.',
+        source: 'invalid_input',
+      });
+    }
+
+    const sanitizedHistory = historicalData
+      .slice(-50)
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v) && v >= 0 && v <= 1);
+
+    if (sanitizedHistory.length === 0) {
+      return res.status(400).json({
+        error: 'historicalData contains no valid density readings in [0, 1].',
+        source: 'invalid_input',
+      });
+    }
+
+    if (!vertexCfg.configured) {
+      return res.status(503).json({
+        error: 'Vertex AI endpoint is not configured on this server.',
+        source: 'unavailable',
+      });
+    }
+
+    const token = await getGcpAccessToken(vertexCfg);
+    if (!token) {
+      cloudLogger.warn('Vertex AI token unavailable');
+      return res.status(503).json({
+        error: 'GCP credentials are not available for Vertex AI inference.',
+        source: 'unavailable',
+      });
+    }
+
+    try {
+      const response = await fetch(vertexCfg.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          instances: [{ historicalData: sanitizedHistory, zones: Array.isArray(zones) ? zones.slice(0, 50) : [] }],
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (!response.ok) {
+        cloudLogger.warn('Vertex AI returned non-OK status', { status: response.status });
+        return res.status(502).json({
+          error: `Vertex AI upstream error (${response.status}).`,
+          source: 'upstream_error',
+        });
+      }
+
+      const json = await response.json();
+      const prediction = json?.predictions?.[0];
+      if (!prediction || typeof prediction !== 'object') {
+        return res.status(502).json({
+          error: 'Vertex AI returned an unexpected response shape.',
+          source: 'upstream_error',
+        });
+      }
+
+      return res.status(200).json({
+        ...prediction,
+        source: 'vertex_ai',
+      });
+    } catch (error) {
+      cloudLogger.error('Vertex AI request failed', { error: error.message });
+      return res.status(504).json({
+        error: 'Vertex AI inference request failed or timed out.',
+        source: 'upstream_error',
+      });
+    }
   });
-});
 
-// Serve static assets from the dist folder
-app.use(express.static(path.join(__dirname, 'dist')));
+  // Static frontend bundle (not rate-limited so assets never fail to load)
+  app.use(express.static(path.join(__dirname, 'dist')));
 
-// Specific routes for multi-page support
-app.get('/admin', (req, res) => {
+  app.get('/admin', (req, res) => {
     res.sendFile(path.join(__dirname, 'dist', 'admin.html'));
-});
+  });
 
-// Fallback for SPA-like behavior: serve index.html for all other routes.
-// In Express 5, the wildcard '*' requires a name or specific regex syntax.
-app.get('/*path', (req, res) => {
+  // Express 5 catch-all route syntax
+  app.get('/*path', (req, res) => {
     res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-});
+  });
 
-app.listen(PORT, () => {
-    cloudLogger.info(`CrowdSense AI server started`, {
+  return app;
+}
+
+// Start server only when executed directly (not when imported by tests)
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isDirectRun) {
+  const PORT = process.env.PORT || 8080;
+  const app = createApp(process.env);
+  const vertexCfg = getVertexConfig(process.env);
+  app.listen(PORT, () => {
+    cloudLogger.info('CrowdSense AI server started', {
       port: PORT,
       environment: process.env.NODE_ENV || 'development',
       googleCloud: {
-        projectId: process.env.GOOGLE_CLOUD_PROJECT || 'crowdsense-ai-7d584',
-        region: process.env.GOOGLE_CLOUD_REGION || 'us-central1',
+        projectId: vertexCfg.project || null,
+        region: vertexCfg.region,
+        vertexConfigured: vertexCfg.configured,
       },
     });
-    console.log(`Server running on port ${PORT}`);
-    console.log(`Access index at http://localhost:${PORT}`);
-    console.log(`Access admin at http://localhost:${PORT}/admin`);
-    console.log(`Health check at http://localhost:${PORT}/healthz`);
-});
+  });
+}

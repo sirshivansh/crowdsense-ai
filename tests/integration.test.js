@@ -79,20 +79,58 @@ describe('Integration Tests — Emergency, Vertex, and Routing Pipeline', () => 
     routeCache.clear();
     const emergencyWeight = routing.getWeight('nw_corner', 'section_101');
 
-    // Emergency mode applies 3× multiplier on density penalties
+    // Emergency mode applies 3× multiplier on density penalties + non-exit surcharge
     expect(emergencyWeight).toBeGreaterThan(normalWeight);
+  });
+
+  it('keeps all emergency-mode edge weights strictly non-negative', () => {
+    simulator.mode = 'emergency';
+    simulator.blockedZones = new Set(['food_court', 'restroom_north']);
+    for (const [a, b] of routing.edges) {
+      expect(routing.getWeight(a, b)).toBeGreaterThanOrEqual(0);
+      expect(routing.getWeight(b, a)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('findNearestExit picks the least-cost reachable exit gate', () => {
+    simulator.mode = 'emergency';
+    simulator.blockedZones = new Set(['food_court', 'restroom_north']);
+    const result = routing.findNearestExit('section_101');
+    expect(result).not.toBeNull();
+    expect(['gate_a', 'gate_b']).toContain(result.exitId);
+    expect(result.path[0]).toBe('section_101');
+    expect(result.path[result.path.length - 1]).toBe(result.exitId);
+    expect(result.path).not.toContain('food_court');
+    expect(result.path).not.toContain('restroom_north');
+  });
+
+  it('allows evacuees starting inside a blocked zone to exit safely', () => {
+    simulator.mode = 'emergency';
+    simulator.blockedZones = new Set(['food_court', 'restroom_north']);
+    const result = routing.findNearestExit('food_court');
+    expect(result).not.toBeNull();
+    expect(['gate_a', 'gate_b']).toContain(result.exitId);
+    expect(result.path[0]).toBe('food_court');
   });
 
   // ── Vertex AI Fallback ──────────────────────────────────────
 
-  it('uses Vertex AI engine when USE_VERTEX is true', async () => {
-    expect(USE_VERTEX).toBe(true);
-    const result = await CongestionPredictor.getAnalysis([0.3, 0.4, 0.5, 0.6]);
-    // Should return a valid result (either from mock Vertex or local fallback)
-    expect(result).toBeDefined();
+  it('defaults USE_VERTEX to false until explicitly enabled via env', () => {
+    expect(USE_VERTEX).toBe(false);
+  });
+
+  it('falls back honestly to local_wrc when Vertex AI returns null', async () => {
+    const result = await CongestionPredictor.getAnalysis(
+      [0.3, 0.4, 0.5, 0.6],
+      [],
+      { useVertex: true }
+    );
+    expect(result.source).toBe('local_wrc');
+    expect(result.fallbackReason).toBe('vertex_unavailable');
     expect(result).toHaveProperty('isIncreasing');
     expect(result).toHaveProperty('confidence');
     expect(result).toHaveProperty('message');
+    expect(result.forecast).toHaveLength(3);
   });
 
   it('returns safe fallback for invalid input to getAnalysis', async () => {

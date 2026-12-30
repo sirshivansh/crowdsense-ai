@@ -1,119 +1,187 @@
 /**
- * Enhanced Congestion Predictor.
- * Uses weighted rate of change to provide proactive traffic intelligence.
+ * Crowd Congestion Predictor.
  *
- * VERTEX AI INTEGRATION:
- *   Set USE_VERTEX = true to route async predictions through the Vertex AI
- *   service layer. The synchronous getTrendAnalysis() method is always
- *   available as a fast fallback for routing weight calculations.
+ * Implements:
+ *   - Weighted Rate of Change (WRC) trend detection
+ *   - Multi-step damped density forecasting with MAD uncertainty bounds
+ *   - Optional server-proxied Vertex AI inference with honest fallback reporting
  */
 import { getPredictionFromVertex } from '../services/vertexService.js';
 
+const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+
 /**
- * Feature flag — flip to true to enable the Vertex AI inference path.
- * When false, the system runs entirely on the local WRC engine.
+ * Vertex AI remote inference is opt-in (enable with VITE_ENABLE_VERTEX=true
+ * once the server proxy has GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_REGION, and
+ * VERTEX_ENDPOINT_ID configured).
  */
-export const USE_VERTEX = true;
+export const USE_VERTEX = env.VITE_ENABLE_VERTEX === 'true';
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export class CongestionPredictor {
   /**
-   * Analyzes historical density to identify trends.
-   * Synchronous — used directly by the routing engine for weight calculation.
+   * Computes a multi-step crowd density forecast using damped WRC projection
+   * with uncertainty bands derived from the mean absolute deviation of deltas.
    *
-   * @param {number[]} historicalData - Array of recent density values.
-   * @returns {{ isIncreasing: boolean, confidence: number, message: string, trendScore: number }}
+   * @param {number[]} historicalData - Chronological density samples in [0, 1].
+   * @param {number} [steps=3] - Number of future steps to project.
+   * @param {number} [damping=0.85] - Geometric damping factor per future step.
+   * @returns {Array<{ step: number, predictedDensity: number, lowerBound: number, upperBound: number }>}
    */
-  static getTrendAnalysis(historicalData) {
-    if (!historicalData || historicalData.length < 3) {
-      return {
-        isIncreasing: false,
-        confidence: 0,
-        message: "Data stabilizing..."
-      };
-    }
+  static forecast(historicalData, steps = 3, damping = 0.85) {
+    if (!Array.isArray(historicalData) || historicalData.length < 2) return [];
+    const safeSteps = Math.max(1, Math.min(10, Math.floor(steps)));
+    const safeDamping = Math.max(0.1, Math.min(1, damping));
 
-    // Calculate changes between intervals
+    const clean = historicalData.filter((v) => typeof v === 'number' && Number.isFinite(v));
+    if (clean.length < 2) return [];
+
     const deltas = [];
-    for (let i = 1; i < historicalData.length; i++) {
-      deltas.push(historicalData[i] - historicalData[i - 1]);
+    for (let i = 1; i < clean.length; i++) {
+      deltas.push(clean[i] - clean[i - 1]);
     }
 
-    // Calculate weighted average of changes (most recent weights more)
     let weightedSum = 0;
     let weightTotal = 0;
     deltas.forEach((d, i) => {
-      const weight = (i + 1);
+      const weight = i + 1;
+      weightedSum += d * weight;
+      weightTotal += weight;
+    });
+    const weightedRate = weightedSum / weightTotal;
+
+    // Volatility (mean absolute residual around the weighted trend)
+    const mad =
+      deltas.reduce((sum, d) => sum + Math.abs(d - weightedRate), 0) / deltas.length;
+
+    const results = [];
+    let current = clamp01(clean[clean.length - 1]);
+    for (let step = 1; step <= safeSteps; step++) {
+      current = clamp01(current + weightedRate * Math.pow(safeDamping, step - 1));
+      const spread = mad * Math.sqrt(step);
+      results.push({
+        step,
+        predictedDensity: parseFloat(current.toFixed(3)),
+        lowerBound: parseFloat(clamp01(current - spread).toFixed(3)),
+        upperBound: parseFloat(clamp01(current + spread).toFixed(3)),
+      });
+    }
+    return results;
+  }
+
+  /**
+   * Synchronous local WRC trend analysis + 3-step forecast.
+   * Always returns the full documented shape including trendScore, forecast, and source.
+   *
+   * @param {number[]} historicalData
+   * @returns {{ isIncreasing: boolean, confidence: number, message: string, trendScore: number, forecast: Array<object>, source: 'local_wrc' }}
+   */
+  static getTrendAnalysis(historicalData) {
+    if (!Array.isArray(historicalData) || historicalData.length < 3) {
+      return {
+        isIncreasing: false,
+        confidence: 0,
+        message: 'Data stabilizing...',
+        trendScore: 0,
+        forecast: [],
+        source: 'local_wrc',
+      };
+    }
+
+    const clean = historicalData.filter((v) => typeof v === 'number' && Number.isFinite(v));
+    if (clean.length < 3) {
+      return {
+        isIncreasing: false,
+        confidence: 0,
+        message: 'Data stabilizing...',
+        trendScore: 0,
+        forecast: [],
+        source: 'local_wrc',
+      };
+    }
+
+    const deltas = [];
+    for (let i = 1; i < clean.length; i++) {
+      deltas.push(clean[i] - clean[i - 1]);
+    }
+
+    let weightedSum = 0;
+    let weightTotal = 0;
+    deltas.forEach((d, i) => {
+      const weight = i + 1;
       weightedSum += d * weight;
       weightTotal += weight;
     });
 
     const weightedRate = weightedSum / weightTotal;
-    const isIncreasing = weightedRate > 0.005; // 0.5% growth threshold
+    const isIncreasing = weightedRate > 0.005;
 
-    // Confidence based on consistency and data volume
     const consistency = 1 - Math.min(1, Math.abs(deltas[deltas.length - 1] - weightedRate) * 5);
-    let confidence = Math.max(0.2, consistency * (historicalData.length / 10));
+    let confidence = Math.max(0.2, consistency * (clean.length / 10));
     confidence = Math.min(0.99, confidence);
 
-    // Human-readable message
-    let message = "Stable flow.";
-    if (weightedRate > 0.04) message = "Severe spike expected.";
-    else if (weightedRate > 0.01) message = "Increasing congestion.";
-    else if (weightedRate < -0.01) message = "Traffic dissipating.";
+    let message = 'Stable flow.';
+    if (weightedRate > 0.04) message = 'Severe spike expected.';
+    else if (weightedRate > 0.01) message = 'Increasing congestion.';
+    else if (weightedRate < -0.01) message = 'Traffic dissipating.';
 
     return {
       isIncreasing,
       confidence: parseFloat(confidence.toFixed(2)),
       message,
-      trendScore: weightedRate // useful for penalties
+      trendScore: parseFloat(weightedRate.toFixed(4)),
+      forecast: this.forecast(clean, 3),
+      source: 'local_wrc',
     };
   }
 
   /**
-   * Async analysis — uses Vertex AI when USE_VERTEX is enabled,
-   * falls back to the local WRC engine on error or when flag is off.
-   *
-   * VERTEX FALLBACK MECHANISM: the system always has a synchronous local
-   * predictor available. The Vertex path is additive — if the remote call
-   * fails or returns null, the local WRC result is used transparently.
-   * This guarantees the routing engine is never starved of predictions.
+   * Async analysis: attempts Vertex AI only when USE_VERTEX (or options.useVertex) is true,
+   * and ALWAYS reports the actual engine that produced the result ('vertex_ai' vs 'local_wrc').
    *
    * @param {number[]} historicalData
-   * @param {object[]} [zones] - Optional zone snapshots for richer inference
-   * @returns {Promise<object>} Same shape as getTrendAnalysis()
+   * @param {object[]} [zones=[]]
+   * @param {{ useVertex?: boolean }} [options]
+   * @returns {Promise<object>}
    */
-  static async getAnalysis(historicalData, zones = []) {
-    // Basic input validation to prevent invalid state propagation
-    if (!historicalData || !Array.isArray(historicalData)) {
-      return { isIncreasing: false, confidence: 0, message: 'Invalid input data.', trendScore: 0 };
+  static async getAnalysis(historicalData, zones = [], options = {}) {
+    if (!Array.isArray(historicalData)) {
+      return {
+        isIncreasing: false,
+        confidence: 0,
+        message: 'Invalid input data.',
+        trendScore: 0,
+        forecast: [],
+        source: 'local_wrc',
+      };
     }
 
-    // Performance instrumentation — measure prediction pipeline latency
-    const t0 = performance.now();
-
-    let result;
-    if (USE_VERTEX) {
+    const tryVertex = options.useVertex ?? USE_VERTEX;
+    if (tryVertex) {
       const vertexResult = await getPredictionFromVertex({ historicalData, zones });
-      if (vertexResult) {
-        result = vertexResult;
-      } else {
-        // Vertex call failed — fall back silently
-        console.warn('[Predictor] Vertex AI unavailable — using local WRC engine.');
-        result = this.getTrendAnalysis(historicalData);
+      if (vertexResult && vertexResult.source === 'vertex_ai') {
+        return {
+          ...vertexResult,
+          forecast:
+            vertexResult.forecast && vertexResult.forecast.length > 0
+              ? vertexResult.forecast
+              : this.forecast(historicalData, 3),
+          source: 'vertex_ai',
+        };
       }
-    } else {
-      result = this.getTrendAnalysis(historicalData);
+
+      const fallback = this.getTrendAnalysis(historicalData);
+      return {
+        ...fallback,
+        source: 'local_wrc',
+        fallbackReason: 'vertex_unavailable',
+      };
     }
 
-    const t1 = performance.now();
-    console.log(`⚡ Prediction time: ${(t1 - t0).toFixed(2)} ms [source: ${USE_VERTEX ? 'Vertex AI' : 'local WRC'}]`);
-
-    return result;
+    return this.getTrendAnalysis(historicalData);
   }
 
-  /**
-   * Deterministic confidence label
-   */
   static getConfidenceLabel(confidence) {
     if (confidence > 0.8) return 'High';
     if (confidence > 0.5) return 'Medium';
@@ -121,11 +189,14 @@ export class CongestionPredictor {
   }
 
   /**
-   * Proactive congestion check
+   * Proactive congestion risk check using per-zone history when available.
+   * @param {{ density: number }} zone
+   * @param {number[]} historicalData
+   * @returns {boolean}
    */
   static predictProactiveCongestion(zone, historicalData) {
+    if (!zone || typeof zone.density !== 'number') return false;
     const analysis = this.getTrendAnalysis(historicalData);
-    // If it's already high OR increasing rapidly, it's a risk
     return zone.density > 0.7 || (analysis.isIncreasing && zone.density > 0.5);
   }
 }

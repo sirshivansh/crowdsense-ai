@@ -4,367 +4,554 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CrowdSense AI - Live Attendee Map</title>
-  <meta name="description" content="Live stadium map, crowd congestion tracker, and optimal routes for attendees." />
+  <title>CrowdSense AI — Stadium Operations Twin</title>
+  <meta name="description" content="Interactive stadium digital twin, simulated crowd congestion forecasting, and emergency-safe routing." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/css/style.css" />
 </head>
 
 <body>
-  <!-- Emergency Banner (Hidden by default) -->
+  <a href="#stadium-map" class="skip-link">Skip to stadium digital twin</a>
+
+  <!-- Emergency Banner -->
   <div id="emergency-banner" class="emergency-banner hidden" role="alert" aria-live="assertive">
-    <span class="banner-icon">⚠️</span>
-    <strong>EMERGENCY MODE ACTIVE</strong>
-    <span class="banner-subtext"> — Routing prioritized for rapid evacuation</span>
+    <span class="banner-dot" aria-hidden="true"></span>
+    <strong>EMERGENCY EVACUATION ACTIVE</strong>
+    <span class="banner-subtext">— Interior facilities blocked. Routing prioritizes Gate A &amp; Gate B.</span>
   </div>
 
-  <!-- Header / Navigation -->
-  <header class="topbar glass-panel">
-    <div class="logo">
-      <span class="logo-icon" aria-hidden="true">🏟️</span>
-      <h1>CrowdSense <strong>AI New</strong></h1>
+  <!-- Top Command Bar -->
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="5" width="18" height="14" rx="7"></rect>
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <circle cx="12" cy="12" r="2.5"></circle>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>CrowdSense <span>AI</span></h1>
+          <span class="brand-sub">Stadium Operations Twin</span>
+        </div>
+      </div>
+
+      <div class="topbar-divider" aria-hidden="true"></div>
+
+      <div class="control-group">
+        <label for="venue-selector" class="sr-only">Venue</label>
+        <select id="venue-selector" class="ui-select" aria-label="Select stadium venue"></select>
+      </div>
+
+      <div class="control-group">
+        <label for="data-source-selector" class="sr-only">Data Source</label>
+        <select id="data-source-selector" class="ui-select ui-select-cyan" aria-label="Select data source"></select>
+      </div>
     </div>
-    <div class="topbar-center">
-      <div class="attendance-chip" role="status" aria-label="Current stadium attendance">
-        <span class="att-label">Attendance</span>
-        <span class="att-value" id="live-attendance">54,200</span>
+
+    <div class="topbar-right">
+      <!-- Explicit Simulation Controls -->
+      <div class="sim-controls" role="group" aria-label="Simulation controls">
+        <span id="sim-status-pill" class="sim-status status-idle" role="status" aria-live="polite">
+          <span class="sim-dot" aria-hidden="true"></span>
+          <span id="sim-status-text">IDLE</span>
+        </span>
+        <button id="btn-sim-start" class="sim-btn sim-btn-primary" type="button" aria-label="Start simulation">▶ Start</button>
+        <button id="btn-sim-pause" class="sim-btn" type="button" disabled aria-label="Pause simulation">❚❚ Pause</button>
+        <button id="btn-sim-reset" class="sim-btn" type="button" aria-label="Reset simulation to baseline">↺ Reset</button>
       </div>
-      <div class="live-indicator" role="status" aria-label="Live data streaming status">
-        <span class="live-dot" aria-hidden="true"></span>
-        <span class="live-label">Live</span>
+
+      <div class="control-group">
+        <label for="scenario-selector" class="sr-only">Scenario</label>
+        <select id="scenario-selector" class="ui-select" aria-label="Select simulation scenario">
+          <option value="normal">Normal Flow</option>
+          <option value="peak">Peak Crowd</option>
+          <option value="emergency">Emergency Evac</option>
+        </select>
       </div>
-      <div class="attendance-chip" role="status" aria-label="Overall stadium safety score">
-        <span class="att-label">Safety</span>
-        <span class="att-value" id="safety-score">--</span>
-      </div>
+
+      <button class="emergency-btn" id="btn-emergency" type="button" aria-label="Toggle emergency evacuation mode">Emergency Mode</button>
+      <a href="/admin.html" class="nav-link-btn">Ops Admin</a>
     </div>
-    <nav class="topbar-actions" aria-label="Main navigation">
-      <button class="icon-btn active" aria-label="View heatmap of crowd density" id="btn-heatmap" aria-pressed="true">🌡️</button>
-      <button class="icon-btn" aria-label="Find optimal route between zones" id="btn-routing" aria-pressed="false">🗺️</button>
-      <button class="emergency-btn" id="btn-emergency" aria-label="Toggle emergency evacuation mode">🚨 Emergency Mode</button>
-      <a href="/admin.html" class="outline-btn">Admin Dashboard</a>
-    </nav>
   </header>
 
-  <!-- Off-Canvas Zone Details Sidebar -->
-  <aside id="zone-details-sidebar" class="zone-details-sidebar glass-panel hidden" aria-label="Zone details panel" aria-live="polite" aria-atomic="true">
-    <div class="sidebar-header">
-      <h2 id="zd-title">Zone Name</h2>
-      <button id="zd-close-btn" class="close-btn" aria-label="Close zone details panel">✖</button>
-    </div>
-    <div class="zd-body">
-      <div class="kpi-mini">
-        <span>Current Density</span>
-        <h3 id="zd-density" class="text-success">--%</h3>
-      </div>
-      <div class="kpi-mini" id="zd-wait-container">
-        <span>Wait Time</span>
-        <h3 id="zd-wait">--</h3>
-      </div>
-      <div class="kpi-chart">
-        <span>Recent Trend</span>
-        <div class="trend-bar" role="img" aria-label="Recent density trend visualization">
-          <div class="trend-fill" id="zd-trend"></div>
+  <!-- Honest Data-Source Banner -->
+  <div id="data-source-banner" class="disclosure-bar" role="status" aria-live="polite">
+    <span class="disclosure-badge" id="data-source-badge">SIMULATED DATA</span>
+    <span id="data-source-description">Demo Simulator mode — synthetic crowd metrics are static until you press Start. Do not treat as live stadium telemetry.</span>
+  </div>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+    <!-- KPI Strip (5 Cards) -->
+    <section class="kpi-strip" aria-label="Key stadium metrics">
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Total Attendance</span>
+          <span class="kpi-tag">SIM</span>
         </div>
+        <div class="kpi-value mono" id="live-attendance">--</div>
+        <div class="kpi-sub" id="kpi-capacity">Capacity: --</div>
       </div>
-      <p id="zd-suggestion" class="zd-desc">...</p>
-    </div>
-  </aside>
 
-  <!-- SaaS Floating Alert/Toast Overlay Container -->
-  <div id="alert-container" class="alert-container" role="region" aria-live="assertive" aria-label="Notifications" aria-atomic="true"></div>
-
-  <div class="app-content">
-    <main class="map-section stadium-container">
-      <!-- SVG Stadium Map Container -->
-      <div class="map-wrapper" id="stadium-map" role="main" aria-label="Stadium map showing crowd density and zones">
-        <!-- Persistent route-mode back button — top-left of map, hidden by default -->
-        <button id="map-back-btn" class="hidden" aria-label="Exit route mode and return to live map">← Live Map</button>
-
-        <!-- Master SVG architecture -->
-        <svg id="stadium-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600"
-          preserveAspectRatio="xMidYMid meet" style="width: 100%; height: 100%;" role="img" aria-label="Interactive stadium map">
-
-          <defs>
-            <radialGradient id="stadium-glow" cx="50%" cy="50%" r="55%">
-              <stop offset="0%" stop-color="rgba(59,130,246,0.04)" />
-              <stop offset="100%" stop-color="transparent" />
-            </radialGradient>
-
-            <!-- Grid Texture for Field -->
-            <pattern id="pitch-grid" width="30" height="30" patternUnits="userSpaceOnUse">
-              <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" />
-            </pattern>
-
-            <!-- Subtle Diagonal Pattern for Zones -->
-            <pattern id="zone-texture" width="12" height="12" patternUnits="userSpaceOnUse"
-              patternTransform="rotate(45)">
-              <rect width="6" height="12" fill="rgba(0,0,0,0.2)" />
-              <rect x="6" width="6" height="12" fill="rgba(255,255,255,0.03)" />
-            </pattern>
-
-            <!-- Grand Drop Shadow -->
-            <filter id="stadium-shadow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="12" stdDeviation="15" flood-color="#000" flood-opacity="0.8" />
-            </filter>
-
-            <!-- Zone Drop Shadow -->
-            <filter id="zone-shadow" x="-30%" y="-30%" width="160%" height="160%">
-              <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity="0.6" />
-            </filter>
-          </defs>
-
-          <!-- Stadium Foundation Background -->
-          <g aria-hidden="true">
-            <rect x="10" y="5" width="980" height="590" rx="40" fill="#0d1117"></rect>
-            <rect x="10" y="5" width="980" height="590" rx="40" fill="url(#stadium-glow)" pointer-events="none"></rect>
-            <rect x="10" y="5" width="980" height="590" rx="40" fill="none"
-              stroke="rgba(255,255,255,0.04)" stroke-width="1.5" pointer-events="none"></rect>
-          </g>
-
-          <!-- Central Field -->
-          <g aria-hidden="true">
-            <rect class="stadium-pitch" x="280" y="150" width="440" height="300" rx="140" fill="#0f2318"></rect>
-            <rect class="stadium-pitch-texture" x="280" y="150" width="440" height="300" rx="140"
-              fill="url(#pitch-grid)" pointer-events="none"></rect>
-            <rect x="280" y="150" width="440" height="300" rx="140" fill="none"
-              stroke="rgba(255,255,255,0.07)" stroke-width="2" pointer-events="none"></rect>
-          </g>
-          <text x="500" y="300" class="pitch-label" fill="rgba(255,255,255,0.25)" text-anchor="middle"
-            dominant-baseline="middle" font-size="18" font-weight="700" letter-spacing="8"
-            font-family="'Outfit',sans-serif" pointer-events="none" aria-hidden="true">PITCH</text>
-
-          <!-- Architectural Zones -->
-          <g id="heatmap-layer" role="region" aria-label="Interactive crowd density zones">
-            <!-- Gate A (West) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-gate_a" class="zone-block" x="50" y="200" width="100" height="200" rx="16" role="button" aria-label="Gate A zone"></rect>
-              <rect x="50" y="200" width="100" height="200" rx="16" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="50" y="200" width="100" height="200" rx="16" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-gate_a" x="100" y="300" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Gate A</text>
-
-            <!-- Gate B (East) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-gate_b" class="zone-block" x="850" y="200" width="100" height="200" rx="16" role="button" aria-label="Gate B zone"></rect>
-              <rect x="850" y="200" width="100" height="200" rx="16" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="850" y="200" width="100" height="200" rx="16" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-gate_b" x="900" y="300" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Gate B</text>
-
-            <!-- Section 101 (North) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-section_101" class="zone-block" x="300" y="20" width="400" height="80" rx="24" role="button" aria-label="Section 101 zone"></rect>
-              <rect x="300" y="20" width="400" height="80" rx="24" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="300" y="20" width="400" height="80" rx="24" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-section_101" x="500" y="60" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Section 101</text>
-
-            <!-- Section 205 (South) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-section_205" class="zone-block" x="300" y="500" width="400" height="80" rx="24" role="button" aria-label="Section 205 zone"></rect>
-              <rect x="300" y="500" width="400" height="80" rx="24" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="300" y="500" width="400" height="80" rx="24" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-section_205" x="500" y="540" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Section 205</text>
-
-            <!-- Restroom North (North West) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-restroom_north" class="zone-block" x="50" y="20" width="200" height="80" rx="16" role="button" aria-label="Restrooms North zone"></rect>
-              <rect x="50" y="20" width="200" height="80" rx="16" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="50" y="20" width="200" height="80" rx="16" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-restroom_north" x="150" y="60" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Restrooms N</text>
-
-            <!-- Food Court (South East) -->
-            <g filter="url(#zone-shadow)">
-              <rect id="zone-food_court" class="zone-block" x="750" y="500" width="200" height="80" rx="16" role="button" aria-label="Food Court zone"></rect>
-              <rect x="750" y="500" width="200" height="80" rx="16" fill="url(#zone-texture)" pointer-events="none" aria-hidden="true">
-              </rect>
-              <rect x="750" y="500" width="200" height="80" rx="16" fill="none" class="zone-overlay-border"
-                pointer-events="none" aria-hidden="true"></rect>
-            </g>
-            <text id="label-food_court" x="850" y="540" class="zone-label" fill="#fff" text-anchor="middle"
-              dominant-baseline="middle" aria-hidden="true">Food Court</text>
-          </g>
-
-          <!-- Particle SMIL Crowd Flow Layer -->
-          <g id="flow-layer" role="region" aria-label="Crowd flow visualization"></g>
-
-          <!-- Routes Layer on Top -->
-          <g id="route-layer" role="region" aria-label="Optimal route visualization" aria-live="polite"></g>
-
-          <!-- Dynamic Warnings Layer on Top -->
-          <g id="warning-layer" role="region" aria-label="Zone warnings and alerts"></g>
-        </svg>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Avg Crowd Density</span>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-avg-density">--</div>
+        <div class="kpi-sub" id="kpi-density-state">Baseline ready</div>
       </div>
-    </main>
 
-    <!-- Fixed Right Data Column — unified glass panel -->
-    <aside class="right-panel glass-panel" aria-label="Live data and controls panel">
-      <!-- Task 3: System Status Panel -->
-      <section class="widget-section status-panel" id="system-status" role="status" aria-label="System health indicators">
-        <h4 class="widget-title">System Health</h4>
-        <div class="status-grid">
-          <div class="status-pill"><span class="dot green"></span> Simulator: ON</div>
-          <div class="status-pill"><span id="status-predictor" class="dot green"></span> AI: ACTIVE</div>
-          <div id="status-vertex-pill" class="status-pill"><span class="dot grey"></span> Vertex: OFF</div>
-          <div class="status-pill"><span class="dot green"></span> Firebase: OK</div>
-          <div id="status-auth-pill" class="status-pill"><span class="dot grey"></span> Auth: --</div>
-          <div class="status-pill"><span class="dot green"></span> Analytics: ON</div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Stadium Safety Score</span>
+          <span class="kpi-tag">WRC</span>
         </div>
-      </section>
+        <div class="kpi-value mono" id="safety-score">--</div>
+        <div class="kpi-sub" id="kpi-safety-sub">Inverse avg density</div>
+      </div>
 
-      <!-- Task 1 & 2: Demo & Scenario Controls -->
-      <section class="widget-section demo-panel" id="demo-controls" aria-label="Simulation scenario controls">
-        <h4 class="widget-title">Simulation Scenario</h4>
-        <div class="demo-grid">
-          <select id="scenario-selector" class="scenario-select" aria-label="Select a simulation scenario">
-            <option value="normal">Normal Flow</option>
-            <option value="peak">Peak Crowd (85%)</option>
-            <option value="emergency">Emergency Evac</option>
-          </select>
-          <button id="btn-run-demo" class="demo-btn" aria-label="Run automated demo scenario sequence">▶ Run Demo</button>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Active Alerts</span>
+          <span class="kpi-tag">≥ 85%</span>
         </div>
-      </section>
+        <div class="kpi-value mono" id="kpi-active-alerts">0</div>
+        <div class="kpi-sub" id="kpi-alert-sub">No threshold breaches</div>
+      </div>
 
-      <!-- SECTION 0: AI Primary Recommendation -->
-      <section class="widget-section ai-rec-section" id="ai-recommendation" aria-label="AI recommendation for best action">
-        <div class="ai-rec-label">Best Action Right Now</div>
-        <div class="ai-rec-action" id="ai-action" role="status" aria-live="polite">Analyzing crowd data…</div>
-        <div class="ai-rec-reason" id="ai-reason" role="status" aria-live="polite">Loading intelligence…</div>
-      </section>
-
-      <!-- Section 1: Smart Suggestions -->
-      <section class="widget-section" id="smart-suggestions" aria-label="Smart suggestions based on current conditions">
-        <h4 class="widget-title">Smart Suggestions ⚡</h4>
-        <ul class="suggestion-list" id="suggestion-list-container" role="region" aria-live="polite" aria-label="List of smart suggestions">
-          <li><span class="suggestion-icon" aria-hidden="true">💡</span> Analyzing best routes...</li>
-        </ul>
-      </section>
-
-      <!-- Section 2: Route Finder -->
-      <section class="widget-section" id="route-panel" aria-label="Route finder section">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
-          <h4 class="widget-title" style="margin:0;">Find Path</h4>
-          <span id="route-mode-badge" class="route-badge hidden" role="status" aria-label="Route mode is active"><span class="route-dot" aria-hidden="true"></span> Active</span>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Forecasted Risk Zones</span>
+          <span class="kpi-tag">+9s</span>
         </div>
-        <p class="helper-text">Select origin &amp; destination to plot the least-congested path.</p>
-        <fieldset class="route-inputs" style="border: none; padding: 0; margin: 0;">
-          <legend style="display: none;">Route selection controls</legend>
-          <div class="input-group">
-            <label for="route-start">📍 Start Location</label>
-            <select id="route-start" aria-label="Select starting location for route">
-              <option value="" disabled selected>Select Origin</option>
-            </select>
+        <div class="kpi-value mono" id="kpi-forecast-zones">0</div>
+        <div class="kpi-sub" id="kpi-engine-sub">Engine: Local WRC</div>
+      </div>
+    </section>
+
+    <!-- Primary Command Grid: Digital Twin + Right Intelligence Panel -->
+    <div class="command-grid">
+      <!-- Stadium Digital Twin Panel -->
+      <section class="panel twin-panel stadium-container" aria-label="Interactive stadium digital twin">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title" id="twin-venue-title">Main Stadium — Digital Twin</h2>
+            <p class="panel-subtitle">Click or press Enter on any zone for live breakdown and forecast</p>
           </div>
-          <div class="input-group">
-            <label for="route-end">🏁 Destination</label>
-            <select id="route-end" aria-label="Select destination for route">
-              <option value="" disabled selected>Select Destination</option>
-            </select>
+          <div class="twin-toolbar">
+            <button class="seg-btn active" id="btn-heatmap" type="button" aria-pressed="true">Heatmap</button>
+            <button class="seg-btn" id="btn-routing" type="button" aria-pressed="false">Routes</button>
+            <button id="map-back-btn" class="seg-btn hidden" type="button" aria-label="Exit route mode">← Clear Route</button>
           </div>
-          <button id="find-route-btn" class="primary-btn" aria-label="Plot the optimal least-congested route between selected locations">Plot Optimal Route</button>
-          <button id="btn-clear-route" class="outline-btn text-warning hidden" aria-label="Cancel route selection and return to live map view">← Back to Live Map</button>
-          
-          <!-- Task 4: Explainable Routing Placeholder -->
-          <div id="route-explanation" class="route-explanation hidden">
-            <span class="explanation-icon">🤖</span>
-            <p id="route-explanation-text">...</p>
-          </div>
+        </div>
 
-          <!-- Task 5: Metrics Panel -->
+        <div class="map-wrapper" id="stadium-map" role="main" aria-label="Stadium map showing crowd density and zones">
+          <svg id="stadium-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600"
+            preserveAspectRatio="xMidYMid meet" role="img" aria-label="Interactive stadium digital twin map">
+
+            <defs>
+              <radialGradient id="stadium-bowl-glow" cx="50%" cy="50%" r="52%">
+                <stop offset="0%" stop-color="rgba(34,211,238,0.08)" />
+                <stop offset="60%" stop-color="rgba(59,130,246,0.04)" />
+                <stop offset="100%" stop-color="rgba(6,9,15,0)" />
+              </radialGradient>
+
+              <linearGradient id="pitch-surface" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#0b2d22" />
+                <stop offset="50%" stop-color="#0f3829" />
+                <stop offset="100%" stop-color="#0b2d22" />
+              </linearGradient>
+
+              <pattern id="pitch-stripes" width="44" height="300" patternUnits="userSpaceOnUse">
+                <rect width="22" height="300" fill="rgba(255,255,255,0.025)" />
+              </pattern>
+
+              <pattern id="seat-rows" width="10" height="8" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="4" x2="10" y2="4" stroke="rgba(255,255,255,0.08)" stroke-width="1" />
+              </pattern>
+
+              <pattern id="blocked-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(239,68,68,0.55)" stroke-width="3" />
+              </pattern>
+
+              <pattern id="blueprint-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(148,163,184,0.045)" stroke-width="1" />
+              </pattern>
+
+              <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="130%">
+                <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity="0.55" />
+              </filter>
+
+              <radialGradient id="floodlight" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="rgba(34,211,238,0.22)" />
+                <stop offset="100%" stop-color="rgba(34,211,238,0)" />
+              </radialGradient>
+            </defs>
+
+            <!-- Subtle Blueprint Base -->
+            <rect width="1000" height="600" fill="#070b12" aria-hidden="true"></rect>
+            <rect width="1000" height="600" fill="url(#blueprint-grid)" aria-hidden="true"></rect>
+
+            <!-- Outer Stadium Shell & Bowl -->
+            <g aria-hidden="true">
+              <rect x="20" y="10" width="960" height="580" rx="84" fill="#0c131f" stroke="rgba(148,163,184,0.16)" stroke-width="1.5"></rect>
+              <rect x="20" y="10" width="960" height="580" rx="84" fill="url(#stadium-bowl-glow)"></rect>
+              <rect x="165" y="118" width="670" height="364" rx="52" fill="#090f18" stroke="rgba(56,189,248,0.14)" stroke-width="1.25"></rect>
+            </g>
+
+            <!-- Corner Floodlights -->
+            <g aria-hidden="true">
+              <circle cx="200" cy="150" r="34" fill="url(#floodlight)" />
+              <circle cx="800" cy="150" r="34" fill="url(#floodlight)" />
+              <circle cx="200" cy="450" r="34" fill="url(#floodlight)" />
+              <circle cx="800" cy="450" r="34" fill="url(#floodlight)" />
+            </g>
+
+            <!-- Concourse Ring & Connecting Walkways (aligned to Routing.js nodes) -->
+            <g class="walkways" aria-hidden="true" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 200 150 L 800 150 L 800 450 L 200 450 Z" />
+              <path d="M 100 300 L 200 150 M 100 300 L 200 450" />
+              <path d="M 900 300 L 800 150 M 900 300 L 800 450" />
+              <path d="M 150 60 L 200 150 M 150 60 L 500 60 L 200 150 M 500 60 L 800 150" />
+              <path d="M 850 540 L 800 450 M 850 540 L 500 540 L 800 450 M 500 540 L 200 450" />
+            </g>
+            <g aria-hidden="true" fill="none" stroke="rgba(34,211,238,0.20)" stroke-width="1.2" stroke-dasharray="5 6">
+              <path d="M 200 150 L 800 150 L 800 450 L 200 450 Z" />
+              <path d="M 100 300 L 200 150 M 100 300 L 200 450" />
+              <path d="M 900 300 L 800 150 M 900 300 L 800 450" />
+            </g>
+
+            <!-- Central Football Pitch -->
+            <g aria-hidden="true" filter="url(#soft-shadow)">
+              <rect x="280" y="150" width="440" height="300" rx="18" fill="url(#pitch-surface)" stroke="rgba(52,211,153,0.4)" stroke-width="2"></rect>
+              <rect x="280" y="150" width="440" height="300" rx="18" fill="url(#pitch-stripes)"></rect>
+              <!-- Pitch markings -->
+              <rect x="296" y="166" width="408" height="268" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"></rect>
+              <line x1="500" y1="166" x2="500" y2="434" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"></line>
+              <circle cx="500" cy="300" r="42" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"></circle>
+              <circle cx="500" cy="300" r="3" fill="rgba(255,255,255,0.7)"></circle>
+              <!-- Left penalty area -->
+              <rect x="296" y="218" width="66" height="164" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></rect>
+              <rect x="296" y="256" width="24" height="88" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></rect>
+              <path d="M 362 272 A 36 36 0 0 1 362 328" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></path>
+              <circle cx="342" cy="300" r="2.2" fill="rgba(255,255,255,0.65)"></circle>
+              <rect x="288" y="280" width="8" height="40" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.4"></rect>
+              <!-- Right penalty area -->
+              <rect x="638" y="218" width="66" height="164" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></rect>
+              <rect x="680" y="256" width="24" height="88" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></rect>
+              <path d="M 638 272 A 36 36 0 0 0 638 328" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="1.4"></path>
+              <circle cx="658" cy="300" r="2.2" fill="rgba(255,255,255,0.65)"></circle>
+              <rect x="704" y="280" width="8" height="40" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.4"></rect>
+              <!-- Subtle center watermark -->
+              <text x="500" y="300" fill="rgba(255,255,255,0.14)" text-anchor="middle" dominant-baseline="middle"
+                font-size="13" font-weight="700" letter-spacing="7" font-family="'Inter',sans-serif">PITCH</text>
+            </g>
+
+            <!-- Interactive Heatmap Zones -->
+            <g id="heatmap-layer" role="region" aria-label="Interactive crowd density zones">
+              <!-- Gate A (West Entry/Exit Pavilion) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-gate_a" class="zone-block" x="48" y="200" width="104" height="200" rx="18" stroke-width="1.8"></rect>
+                <!-- Turnstile bays -->
+                <g pointer-events="none" aria-hidden="true" stroke="rgba(255,255,255,0.16)" stroke-width="1.2">
+                  <line x1="60" y1="230" x2="60" y2="370" stroke-dasharray="4 10"></line>
+                  <line x1="140" y1="230" x2="140" y2="370" stroke-dasharray="4 10"></line>
+                </g>
+                <rect id="blocked-gate_a" x="48" y="200" width="104" height="200" rx="18" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="100" y="274" class="zone-label" text-anchor="middle" pointer-events="none">Gate A</text>
+                <text id="metric-gate_a" x="100" y="304" class="zone-metric" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-gate_a" x="100" y="328" class="zone-chip-text" text-anchor="middle" pointer-events="none">OPEN</text>
+              </g>
+
+              <!-- Gate B (East Entry/Exit Pavilion) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-gate_b" class="zone-block" x="848" y="200" width="104" height="200" rx="18" stroke-width="1.8"></rect>
+                <g pointer-events="none" aria-hidden="true" stroke="rgba(255,255,255,0.16)" stroke-width="1.2">
+                  <line x1="860" y1="230" x2="860" y2="370" stroke-dasharray="4 10"></line>
+                  <line x1="940" y1="230" x2="940" y2="370" stroke-dasharray="4 10"></line>
+                </g>
+                <rect id="blocked-gate_b" x="848" y="200" width="104" height="200" rx="18" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="900" y="274" class="zone-label" text-anchor="middle" pointer-events="none">Gate B</text>
+                <text id="metric-gate_b" x="900" y="304" class="zone-metric" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-gate_b" x="900" y="328" class="zone-chip-text" text-anchor="middle" pointer-events="none">OPEN</text>
+              </g>
+
+              <!-- Section 101 (North Tiered Grandstand) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-section_101" class="zone-block" x="290" y="24" width="420" height="76" rx="22" stroke-width="1.8"></rect>
+                <rect x="290" y="24" width="420" height="76" rx="22" fill="url(#seat-rows)" pointer-events="none" aria-hidden="true"></rect>
+                <rect id="blocked-section_101" x="290" y="24" width="420" height="76" rx="22" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="415" y="54" class="zone-label" text-anchor="middle" pointer-events="none">Section 101</text>
+                <text x="415" y="74" class="zone-sub-label" text-anchor="middle" pointer-events="none">NORTH STAND</text>
+                <text id="metric-section_101" x="565" y="64" class="zone-metric" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-section_101" x="648" y="64" class="zone-chip-text" text-anchor="middle" pointer-events="none">MODERATE</text>
+              </g>
+
+              <!-- Section 205 (South Tiered Grandstand) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-section_205" class="zone-block" x="290" y="500" width="420" height="76" rx="22" stroke-width="1.8"></rect>
+                <rect x="290" y="500" width="420" height="76" rx="22" fill="url(#seat-rows)" pointer-events="none" aria-hidden="true"></rect>
+                <rect id="blocked-section_205" x="290" y="500" width="420" height="76" rx="22" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="415" y="530" class="zone-label" text-anchor="middle" pointer-events="none">Section 205</text>
+                <text x="415" y="550" class="zone-sub-label" text-anchor="middle" pointer-events="none">SOUTH STAND</text>
+                <text id="metric-section_205" x="565" y="540" class="zone-metric" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-section_205" x="648" y="540" class="zone-chip-text" text-anchor="middle" pointer-events="none">MODERATE</text>
+              </g>
+
+              <!-- Restrooms North (NW Facility Pavilion) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-restroom_north" class="zone-block" x="52" y="24" width="196" height="76" rx="18" stroke-width="1.8"></rect>
+                <rect id="blocked-restroom_north" x="52" y="24" width="196" height="76" rx="18" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="150" y="50" class="zone-label" text-anchor="middle" pointer-events="none">Restrooms N</text>
+                <text id="metric-restroom_north" x="122" y="76" class="zone-metric-sm" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-restroom_north" x="184" y="76" class="zone-chip-text" text-anchor="middle" pointer-events="none">CLEAR</text>
+              </g>
+
+              <!-- Food Court (SE Concessions Plaza) -->
+              <g filter="url(#soft-shadow)">
+                <rect id="zone-food_court" class="zone-block" x="752" y="500" width="196" height="76" rx="18" stroke-width="1.8"></rect>
+                <rect id="blocked-food_court" x="752" y="500" width="196" height="76" rx="18" fill="url(#blocked-hatch)" pointer-events="none" style="display:none;"></rect>
+                <text x="850" y="526" class="zone-label" text-anchor="middle" pointer-events="none">Food Court</text>
+                <text id="metric-food_court" x="822" y="552" class="zone-metric-sm" text-anchor="middle" pointer-events="none">--%</text>
+                <text id="status-text-food_court" x="884" y="552" class="zone-chip-text" text-anchor="middle" pointer-events="none">HIGH</text>
+              </g>
+            </g>
+
+            <!-- Walkway Corner Nodes -->
+            <g aria-hidden="true" fill="#0c131f" stroke="rgba(34,211,238,0.45)" stroke-width="1.5">
+              <circle cx="200" cy="150" r="4.5" />
+              <circle cx="800" cy="150" r="4.5" />
+              <circle cx="200" cy="450" r="4.5" />
+              <circle cx="800" cy="450" r="4.5" />
+            </g>
+
+            <!-- Crowd Flow Layer (visible & moving ONLY while simulation is running) -->
+            <g id="flow-layer" role="region" aria-label="Animated crowd flow particles"></g>
+
+            <!-- Route Overlay -->
+            <g id="route-layer" role="region" aria-label="Optimal route visualization" aria-live="polite"></g>
+
+            <!-- Dynamic Alert Icons -->
+            <g id="warning-layer" role="region" aria-label="Zone alerts"></g>
+          </svg>
+        </div>
+
+        <div class="twin-footer">
+          <div class="legend" aria-label="Congestion legend">
+            <span class="legend-item"><i class="swatch swatch-green"></i> Clear (&lt;45%)</span>
+            <span class="legend-item"><i class="swatch swatch-amber"></i> Moderate (45–74%)</span>
+            <span class="legend-item"><i class="swatch swatch-red"></i> High (≥75%)</span>
+            <span class="legend-item"><i class="swatch swatch-blocked"></i> Blocked</span>
+            <span class="legend-item"><i class="swatch swatch-route"></i> Optimal Route</span>
+          </div>
+          <span id="route-mode-badge" class="route-badge hidden" role="status">Route Overlay Active</span>
+        </div>
+
+        <!-- Slide-Over Zone Details Drawer -->
+        <aside id="zone-details-sidebar" class="zone-drawer hidden" aria-label="Zone details panel" aria-live="polite">
+          <div class="drawer-header">
+            <div>
+              <span id="zd-type" class="drawer-kicker">Stadium Zone</span>
+              <h3 id="zd-title">Zone Name</h3>
+            </div>
+            <button id="zd-close-btn" class="close-btn" type="button" aria-label="Close zone details">✕</button>
+          </div>
+          <div class="drawer-body">
+            <div class="drawer-stat-row">
+              <div>
+                <span class="drawer-label">Density (sim)</span>
+                <div id="zd-density" class="drawer-value mono">--%</div>
+              </div>
+              <span id="zd-status" class="badge badge-ok">CLEAR</span>
+            </div>
+            <div class="trend-bar" role="img" aria-label="Current density bar">
+              <div class="trend-fill" id="zd-trend"></div>
+            </div>
+            <div class="drawer-row" id="zd-wait-container" style="display:none;">
+              <span class="drawer-label">Estimated Wait</span>
+              <strong id="zd-wait" class="mono">--</strong>
+            </div>
+            <div class="drawer-block">
+              <span class="drawer-label">AI Assessment</span>
+              <p id="zd-suggestion" class="drawer-text">--</p>
+            </div>
+            <div class="drawer-block">
+              <span class="drawer-label">3-Step Forecast (Local WRC)</span>
+              <p id="zd-forecast" class="drawer-mono mono">--</p>
+            </div>
+            <button id="zd-route-to-btn" class="primary-btn" type="button">Route to this Zone</button>
+          </div>
+        </aside>
+      </section>
+
+      <!-- Right Intelligence Panel -->
+      <aside class="intel-column" aria-label="AI intelligence and routing controls">
+        <!-- AI Recommendation Card -->
+        <section class="panel ai-card" id="ai-recommendation" aria-label="AI recommendation">
+          <div class="panel-header-compact">
+            <span class="kicker">AI Recommendation</span>
+            <span class="source-chip" id="ai-source-chip">Local WRC</span>
+          </div>
+          <h3 id="ai-action" class="ai-action">Ready in baseline mode</h3>
+          <p id="ai-reason" class="ai-reason">Press Start to simulate live density shifts and trend forecasts.</p>
+          <ul class="suggestion-list" id="suggestion-list-container" aria-live="polite"></ul>
+        </section>
+
+        <!-- Route Finder & Explainable Routing -->
+        <section class="panel" id="route-panel" aria-label="Optimal route finder">
+          <div class="panel-header-compact">
+            <span class="kicker">Optimal Route Finder</span>
+            <span class="source-chip">Dijkstra</span>
+          </div>
+          <div class="route-grid">
+            <div class="input-group">
+              <label for="route-start">Origin</label>
+              <select id="route-start" class="ui-select full-width">
+                <option value="" disabled selected>Select origin</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label for="route-end">Destination</label>
+              <select id="route-end" class="ui-select full-width">
+                <option value="" disabled selected>Select destination</option>
+              </select>
+            </div>
+          </div>
+          <div class="route-actions">
+            <button id="find-route-btn" class="primary-btn" type="button">Plot Optimal Route</button>
+            <button id="btn-clear-route" class="outline-btn hidden" type="button">Clear Route</button>
+          </div>
+          <div id="route-explanation" class="xai-box hidden">
+            <span class="xai-label">Explainable Routing</span>
+            <p id="route-explanation-text">--</p>
+          </div>
           <div id="route-metrics" class="route-metrics-grid hidden">
-            <div class="metric">
-              <span class="m-val" id="metric-route-time">--ms</span>
+            <div class="mini-metric">
+              <span class="m-val mono" id="metric-route-time">--</span>
               <span class="m-lbl">Calc Time</span>
             </div>
-            <div class="metric border-l">
-              <span class="m-val" id="metric-confidence">--%</span>
+            <div class="mini-metric">
+              <span class="m-val mono" id="metric-confidence">--</span>
               <span class="m-lbl">Confidence</span>
             </div>
-            <div class="metric border-l">
-              <span class="m-val" id="metric-zones-skip">--</span>
+            <div class="mini-metric">
+              <span class="m-val mono" id="metric-zones-skip">--</span>
               <span class="m-lbl">Avoided</span>
             </div>
           </div>
-
-          <!-- Route metadata (shown after route is plotted) -->
-          <div id="route-meta" class="route-meta hidden" role="region" aria-live="polite" aria-label="Route calculation and estimated time">
-            <span class="route-meta-label">Least crowded route</span>
-            <span id="route-eta" class="route-meta-eta" role="status">--</span>
+          <div id="route-meta" class="route-eta-bar hidden">
+            <span>Est. walking time (sim)</span>
+            <strong id="route-eta" class="mono">--</strong>
           </div>
-        </fieldset>
-      </section>
+        </section>
 
-      <!-- Section 3: Wait Times (fills remaining height, scrolls internally) -->
-      <section class="widget-section wait-times-panel" id="wait-times" aria-label="Live wait times for zones">
-        <h4 class="widget-title">Live Wait Times</h4>
-        <ul class="wait-list" id="wait-list-container" role="region" aria-live="polite" aria-label="Zone wait time updates"></ul>
-      </section>
+        <!-- Facility Wait Times -->
+        <section class="panel" id="wait-times" aria-label="Simulated facility wait times">
+          <div class="panel-header-compact">
+            <span class="kicker">Facility Wait Times</span>
+            <span class="kpi-tag">SIM</span>
+          </div>
+          <ul class="wait-list" id="wait-list-container"></ul>
+        </section>
 
-    </aside>
+        <!-- Honest System Health -->
+        <section class="panel" id="system-status" aria-label="System integration health">
+          <div class="panel-header-compact">
+            <span class="kicker">System Status</span>
+            <span class="kpi-tag">LIVE</span>
+          </div>
+          <div class="status-grid">
+            <div class="status-pill" id="status-sim-pill"><span class="dot grey" aria-hidden="true"></span> Simulator: IDLE</div>
+            <div class="status-pill" id="status-vertex-pill"><span class="dot grey" aria-hidden="true"></span> AI: WRC</div>
+            <div class="status-pill" id="status-firebase-pill"><span class="dot grey" aria-hidden="true"></span> Firebase: --</div>
+            <div class="status-pill" id="status-auth-pill"><span class="dot grey" aria-hidden="true"></span> Auth: --</div>
+            <div class="status-pill" id="status-analytics-pill"><span class="dot grey" aria-hidden="true"></span> Analytics: --</div>
+            <div class="status-pill"><span class="dot grey" aria-hidden="true"></span> Sensors: OFF</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Bottom Analytics Strip (3 Cards) -->
+    <section class="analytics-grid" aria-label="Historical analytics and event timeline">
+      <div class="panel chart-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Crowd Density &amp; 3-Step Forecast</span>
+            <h3 class="card-heading">Observed History + WRC Projection</h3>
+          </div>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="densityChart" aria-label="Historical and forecasted average density chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel chart-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Zone Comparison</span>
+            <h3 class="card-heading">Current Density by Zone</h3>
+          </div>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="zoneBarChart" aria-label="Zone density comparison bar chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel timeline-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">System Event Timeline</span>
+            <h3 class="card-heading">Real Simulation &amp; Alert Log</h3>
+          </div>
+          <span class="kpi-tag" id="timeline-count">0</span>
+        </div>
+        <ul id="event-timeline-list" class="timeline-list" role="log" aria-live="polite"></ul>
+      </div>
+    </section>
   </div>
 
-  <!-- Floating Hover Tooltip -->
-  <div id="zone-tooltip" class="zone-tooltip hidden glass-panel" role="tooltip" aria-label="Zone information tooltip">
-    <h4 id="tt-title">Zone Name</h4>
-    <p class="tt-metric">Density: <strong id="tt-density">--</strong></p>
-    <p class="tt-metric hidden" id="tt-wait-container">Wait: <strong id="tt-wait">--</strong></p>
-    <p class="tt-suggestion" id="tt-suggestion">...</p>
+  <!-- Toast Overlay -->
+  <div id="alert-container" class="alert-container" role="region" aria-live="assertive" aria-label="Notifications"></div>
+
+  <!-- Floating Tooltip -->
+  <div id="zone-tooltip" class="zone-tooltip hidden" role="tooltip">
+    <h4 id="tt-title">Zone</h4>
+    <p class="tt-metric">Density: <strong id="tt-density" class="mono">--</strong></p>
+    <p class="tt-metric hidden" id="tt-wait-container">Wait: <strong id="tt-wait" class="mono">--</strong></p>
+    <p class="tt-suggestion" id="tt-suggestion">--</p>
   </div>
 
-  <!-- Chatbot Widget -->
+  <!-- Emergency-Aware AI Assistant -->
   <div class="chatbot-wrapper">
-    <section id="chat-window" class="chat-window glass-panel hidden" role="dialog" aria-label="AI Assistant chat" aria-modal="true">
+    <section id="chat-window" class="chat-window hidden" role="dialog" aria-label="AI Assistant chat">
       <div class="chat-header">
-        <h4>AI Assistant</h4>
-        <button id="close-chat" class="close-btn" aria-label="Close AI Assistant chat window">✖</button>
+        <div>
+          <h4>Stadium Assistant</h4>
+          <span class="chat-sub">State-aware · Emergency override enabled</span>
+        </div>
+        <button id="close-chat" class="close-btn" type="button" aria-label="Close assistant">✕</button>
       </div>
-      <div class="chat-body" id="chat-messages" role="log" aria-live="polite" aria-label="Chat message history">
-        <div class="message ai">Hi! How can I improve your stadium experience today?</div>
+      <div class="chat-body" id="chat-messages" role="log" aria-live="polite">
+        <div class="message ai">Hi! Ask me about the least crowded zone, shortest food wait, or best exit gate. During an emergency, I will guide you strictly to open exits.</div>
       </div>
-      <form class="chat-input" onsubmit="return false;">
-        <label for="chat-input-field" style="display: none;">Message</label>
-        <input 
-          type="text" 
-          id="chat-input-field" 
-          placeholder="Ask about wait times, seats..." 
-          aria-label="Type your message to the AI Assistant"
-          autocomplete="off"
-        />
-        <button 
-          type="button" 
-          id="send-chat-btn" 
-          aria-label="Send message to AI Assistant"
-        >Send</button>
+      <form class="chat-input" action="#">
+        <label for="chat-input-field" class="sr-only">Message</label>
+        <input type="text" id="chat-input-field" placeholder="Ask about exits, crowds, wait times..." autocomplete="off" />
+        <button type="button" id="send-chat-btn">Send</button>
       </form>
     </section>
-    <button 
-      class="chat-fab" 
-      id="open-chat" 
-      aria-label="Open AI Assistant chat"
-      aria-expanded="false"
-      aria-controls="chat-window"
-    >
-      💬
+    <button class="chat-fab" id="open-chat" type="button" aria-label="Open AI Assistant" aria-expanded="false" aria-controls="chat-window">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      </svg>
     </button>
   </div>
 

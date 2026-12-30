@@ -1,284 +1,192 @@
-import { simulator } from './simulation/simulator.js';
+import Chart from 'chart.js/auto';
+import { simulator, DATA_SOURCES, VENUES } from './simulation/simulator.js';
 import { Heatmap } from './components/Heatmap.js';
 import { Routing } from './components/Routing.js';
 import { Flow } from './components/Flow.js';
 import { WaitTimes } from './components/WaitTimes.js';
 import { Chatbot } from './components/Chatbot.js';
-import { CongestionPredictor, USE_VERTEX } from './ai/predictor.js';
+import { CongestionPredictor } from './ai/predictor.js';
 import { firebaseService, initAuth, onAuthChanged } from './services/firebaseService.js';
 import { routeCache } from './utils/cache.js';
 
-document.addEventListener('DOMContentLoaded', async () => {
-  // ── Firebase Auth — establish anonymous session before any Firestore writes
-  await initAuth();
-  onAuthChanged((uid) => {
-    const authPill = document.getElementById('status-auth-pill');
-    if (authPill) {
-      const dot = authPill.querySelector('.dot');
-      if (uid) {
-        dot.className = 'dot green';
-        authPill.lastChild.textContent = ' Auth: OK';
-      } else {
-        dot.className = 'dot grey';
-        authPill.lastChild.textContent = ' Auth: OFF';
-      }
-    }
+const HIGH_DENSITY_THRESHOLD = 0.85;
+const RISK_THRESHOLD = 0.75;
+
+function formatClock(isoString) {
+  const d = isoString ? new Date(isoString) : new Date();
+  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+}
+
+function buildDensitySeries(history, forecast) {
+  const histLen = history.length;
+  const labels = history.map((_, i) =>
+    i === histLen - 1 ? 'Now' : `-${(histLen - 1 - i) * 3}s`
+  );
+  forecast.forEach((pt) => labels.push(`+${pt.step * 3}s`));
+
+  const historicalData = history.concat(Array(forecast.length).fill(null));
+  const lastVal = histLen > 0 ? history[histLen - 1] : null;
+  const forecastData = Array(Math.max(0, histLen - 1)).fill(null);
+  const upperData = Array(Math.max(0, histLen - 1)).fill(null);
+  const lowerData = Array(Math.max(0, histLen - 1)).fill(null);
+
+  if (lastVal !== null) {
+    forecastData.push(lastVal);
+    upperData.push(lastVal);
+    lowerData.push(lastVal);
+  }
+  forecast.forEach((pt) => {
+    forecastData.push(pt.predictedDensity);
+    upperData.push(pt.upperBound);
+    lowerData.push(pt.lowerBound);
   });
 
-  // ── Bootstrap components
+  return { labels, historicalData, forecastData, upperData, lowerData };
+}
+
+function zoneBarColor(density) {
+  if (density >= 0.75) return '#ef4444';
+  if (density >= 0.45) return '#f59e0b';
+  return '#10b981';
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  // ── Core Components (simulator starts IDLE — never auto-starts)
   const heatmap = new Heatmap('heatmap-layer');
   const routing = new Routing('route-layer');
-  const flow = new Flow('flow-layer', routing);
+  new Flow('flow-layer', routing);
   const waitTimes = new WaitTimes('wait-list-container');
-  const chatbot = new Chatbot();
+  new Chatbot();
 
-  // ── Initial paint
-  heatmap.update(simulator.state.zones);
-  waitTimes.update(simulator.state.waitTimes);
-  updateAIRecommendation(simulator.state);
-  updateSafetyScore(simulator.state.zones);
+  // ── Elements
+  const venueSelect = document.getElementById('venue-selector');
+  const sourceSelect = document.getElementById('data-source-selector');
+  const sourceBadge = document.getElementById('data-source-badge');
+  const sourceDesc = document.getElementById('data-source-description');
+  const scenarioSelect = document.getElementById('scenario-selector');
+  const twinTitle = document.getElementById('twin-venue-title');
 
-  /**
-   * Computes and displays a stadium-wide Safety Score.
-   * Score is the inverse of average density across all zones (higher = safer).
-   * Updates the header bar's Safety chip with color-coded feedback.
-   *
-   * @param {Array<{density: number}>} zones - Current zone density snapshot.
-   */
-  function updateSafetyScore(zones) {
-    const scoreEl = document.getElementById('safety-score');
-    const attendEl = document.getElementById('live-attendance');
-    if (!scoreEl) return;
+  const btnStart = document.getElementById('btn-sim-start');
+  const btnPause = document.getElementById('btn-sim-pause');
+  const btnReset = document.getElementById('btn-sim-reset');
+  const simStatusPill = document.getElementById('sim-status-pill');
+  const simStatusText = document.getElementById('sim-status-text');
+  const emergencyBtn = document.getElementById('btn-emergency');
+  const emergencyBanner = document.getElementById('emergency-banner');
 
-    const avgDensity = zones.reduce((sum, z) => sum + z.density, 0) / zones.length;
-    const safetyPct = Math.round((1 - avgDensity) * 100);
-    const newText = `${safetyPct}%`;
+  const timelineList = document.getElementById('event-timeline-list');
+  const timelineCount = document.getElementById('timeline-count');
 
-    if (scoreEl.textContent !== newText) {
-      scoreEl.textContent = newText;
-      scoreEl.className = 'att-value';
-      if (safetyPct >= 60) scoreEl.classList.add('text-success');
-      else if (safetyPct >= 35) scoreEl.classList.add('text-warning');
-      else scoreEl.classList.add('text-danger');
-    }
-
-    // Update attendance display
-    if (attendEl) {
-      attendEl.textContent = simulator.state.attendance.toLocaleString();
-    }
+  // ── Populate Venue & Data Source Selectors
+  if (venueSelect) {
+    VENUES.forEach((v) => {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = `${v.name} (${(v.capacity / 1000).toFixed(0)}k cap)`;
+      venueSelect.appendChild(opt);
+    });
+    venueSelect.value = simulator.venueId;
   }
 
-  // ── Simulator event bindings
-  // EVENT-DRIVEN ARCHITECTURE: the simulator emits events on a fixed cadence
-  // (3s heatmap, 5s wait times, 8s alerts). Each listener triggers a cascade:
-  //   simulator → AI predictor → routing weight recalc → Firebase persistence
-  // This decoupled pipeline ensures no component depends on another's internals.
-  simulator.on('update:heatmap', async (zones) => {
-    heatmap.update(zones);
-    updateAIRecommendation(simulator.state);
-    updateSmartSuggestions(simulator.state);
-    updateSafetyScore(zones);
-
-    // 🚀 Production Firebase Integration
-    firebaseService.saveCrowdData(zones);
-    console.log("📡 Crowd data sent to Firebase:", zones);
-    firebaseService.triggerAlertIfHighDensity(zones);
-  });
-
-  simulator.on('update:predictions', async (history) => {
-    // Uses Vertex AI when USE_VERTEX flag is enabled, otherwise local WRC engine
-    const analysis = await CongestionPredictor.getAnalysis(history, simulator.state.zones);
-    if (analysis.isIncreasing && analysis.confidence > 0.6) {
-      firebaseService.logPrediction(analysis);
-      console.log("🧠 Prediction logged:", analysis);
-    }
-  });
-
-  simulator.on('update:waitTimes', (times) => {
-    waitTimes.update(times);
-    updateAIRecommendation(simulator.state);
-    updateSmartSuggestions(simulator.state);
-  });
-
-  simulator.on('alert', (msg) => {
-    showAlertBanner(msg);
-
-    const warningLayer = document.getElementById('warning-layer');
-    if (!warningLayer) return;
-    let targetId = null;
-    simulator.state.zones.forEach(z => { if (msg.includes(z.name)) targetId = z.id; });
-
-    if (targetId && routing.nodes[targetId]) {
-      const p = routing.nodes[targetId];
-      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-      icon.setAttribute('x', p.x);
-      icon.setAttribute('y', p.y - 10);
-      icon.setAttribute('class', 'warning-icon');
-      icon.setAttribute('text-anchor', 'middle');
-      icon.setAttribute('dominant-baseline', 'middle');
-      icon.setAttribute('font-size', '24px');
-      icon.textContent = '⚠️';
-      warningLayer.appendChild(icon);
-      setTimeout(() => { if (warningLayer.contains(icon)) warningLayer.removeChild(icon); }, 6000);
-    }
-  });
-
-  // ── Routing mode controls
-  let routingMode = false;
-  const btnHeatmap = document.getElementById('btn-heatmap');
-  const btnRouting = document.getElementById('btn-routing');
-  const badge = document.getElementById('route-mode-badge');
-  const btnClearRoute = document.getElementById('btn-clear-route');
-  const findRouteBtn = document.getElementById('find-route-btn');
-  const routeMeta = document.getElementById('route-meta');
-  const mapBackBtn = document.getElementById('map-back-btn');
-
-  const disableRouteMode = () => {
-    routingMode = false;
-    btnHeatmap?.classList.add('active');
-    btnRouting?.classList.remove('active');
-    document.getElementById('heatmap-layer').classList.remove('heatmap-dimmed');
-    document.getElementById('route-layer').classList.add('hidden');
-    badge?.classList.add('hidden');
-    btnClearRoute?.classList.add('hidden');
-    findRouteBtn?.classList.remove('hidden');
-    mapBackBtn?.classList.add('hidden');
-    if (routeMeta) routeMeta.classList.add('hidden');
-    document.getElementById('route-explanation')?.classList.add('hidden');
-    document.getElementById('route-metrics')?.classList.add('hidden');
-    routing.clear();
-  };
-
-  const enableRouteMode = () => {
-    routingMode = true;
-    btnRouting?.classList.add('active');
-    btnHeatmap?.classList.remove('active');
-    document.getElementById('heatmap-layer').classList.add('heatmap-dimmed');
-    document.getElementById('route-layer').classList.remove('hidden');
-    badge?.classList.remove('hidden');
-    btnClearRoute?.classList.remove('hidden');
-    findRouteBtn?.classList.add('hidden');
-    mapBackBtn?.classList.remove('hidden');
-  };
-
-  btnHeatmap?.addEventListener('click', disableRouteMode);
-  btnRouting?.addEventListener('click', enableRouteMode);
-  btnClearRoute?.addEventListener('click', disableRouteMode);
-  mapBackBtn?.addEventListener('click', disableRouteMode);
-
-  findRouteBtn?.addEventListener('click', () => {
-    const start = document.getElementById('route-start').value;
-    const end = document.getElementById('route-end').value;
-
-    if (!start || !end) {
-      showAlertBanner('Please select both origin and destination.');
-      return;
-    }
-
-    if (start === end) {
-      showAlertBanner('Start and destination cannot be the same');
-      return;
-    }
-
-    if (!routingMode) enableRouteMode();
-    
-    // Performance metrics (Task 5) + Firebase Performance trace
-    const perfTrace = firebaseService.startPerformanceTrace('route_calculation');
-    const t0 = performance.now();
-    const meta = routing.showRoute(start, end);
-    const t1 = performance.now();
-    if (perfTrace) perfTrace.stop();
-
-    // Google Analytics: track route calculation
-    firebaseService.logAnalyticsEvent('route_calculated', {
-      start,
-      end,
-      calc_time_ms: Math.round(t1 - t0),
-      is_emergency: simulator.mode === 'emergency',
+  if (sourceSelect) {
+    Object.values(DATA_SOURCES).forEach((src) => {
+      const opt = document.createElement('option');
+      opt.value = src.id;
+      opt.textContent = src.available ? `${src.label} (${src.badge})` : `${src.label} — ${src.badge}`;
+      sourceSelect.appendChild(opt);
     });
-
-    // Task 4: Explainable Routing
-    const pathIds = routing.calculatePath(start, end);
-    updateRouteExplanation(pathIds);
-
-    // Task 5: Metrics update
-    updateRouteMetrics(t1 - t0, pathIds);
-
-    // Show route metadata panel
-    if (routeMeta && meta) {
-      document.getElementById('route-eta').textContent = `~${meta.minutes} min`;
-      routeMeta.classList.remove('hidden');
-    }
-  });
-
-  // ── Dynamic Dropdown Population & Validation
-  function populateRouteDropdowns() {
-    const startSelect = document.getElementById('route-start');
-    const endSelect = document.getElementById('route-end');
-    if (!startSelect || !endSelect) return;
-
-    const zones = simulator.state.zones;
-
-    // Clear existing (but keep placeholder)
-    const placeholderStart = startSelect.firstElementChild;
-    const placeholderEnd = endSelect.firstElementChild;
-    startSelect.innerHTML = '';
-    endSelect.innerHTML = '';
-    if (placeholderStart) startSelect.appendChild(placeholderStart);
-    if (placeholderEnd) endSelect.appendChild(placeholderEnd);
-
-    zones.forEach(zone => {
-      const optStart = document.createElement('option');
-      optStart.value = zone.id;
-      optStart.textContent = zone.name;
-      startSelect.appendChild(optStart);
-
-      const optEnd = document.createElement('option');
-      optEnd.value = zone.id;
-      optEnd.textContent = zone.name;
-      endSelect.appendChild(optEnd);
-    });
+    sourceSelect.value = simulator.dataSource;
   }
 
-  function validateRouteSelection() {
-    const start = document.getElementById('route-start').value;
-    const end = document.getElementById('route-end').value;
-    const btn = document.getElementById('find-route-btn');
-
-    if (start && end && start === end) {
-      showAlertBanner('Start and destination cannot be the same');
-      if (btn) {
-        btn.disabled = true;
-        btn.style.opacity = '0.5';
-        btn.style.cursor = 'not-allowed';
+  function updateSourceBanner(sourceObj) {
+    if (!sourceObj) return;
+    const isDemo = sourceObj.id === 'demo_simulator';
+    const fbStatus = firebaseService.getStatus();
+    if (sourceBadge) {
+      if (sourceObj.id === 'live_firebase' && fbStatus.connected) {
+        sourceBadge.textContent = fbStatus.writesEnabled ? 'FIREBASE RW' : 'FIREBASE READ';
+        sourceBadge.classList.remove('badge-warn');
+      } else {
+        sourceBadge.textContent = sourceObj.badge;
+        sourceBadge.classList.toggle('badge-warn', !isDemo);
       }
-    } else {
-      if (btn) {
-        btn.disabled = false;
-        btn.style.opacity = '1';
-        btn.style.cursor = 'pointer';
+    }
+    if (sourceDesc) {
+      if (sourceObj.id === 'live_firebase' && fbStatus.connected) {
+        sourceDesc.textContent = `Firebase project "${fbStatus.projectId}" is initialized (${fbStatus.writesEnabled ? 'throttled writes enabled' : 'writes disabled in demo mode'}). Map continues showing Demo Simulator baseline.`;
+      } else {
+        sourceDesc.textContent = sourceObj.description;
       }
     }
   }
 
-  document.getElementById('route-start')?.addEventListener('change', validateRouteSelection);
-  document.getElementById('route-end')?.addEventListener('change', validateRouteSelection);
+  function updateSimulationControls(status) {
+    if (simStatusPill) {
+      simStatusPill.className = `sim-status status-${status}`;
+    }
+    if (simStatusText) simStatusText.textContent = status.toUpperCase();
+    if (btnStart) {
+      btnStart.disabled = status === 'running';
+      btnStart.textContent = status === 'paused' ? '▶ Resume' : '▶ Start';
+    }
+    if (btnPause) btnPause.disabled = status !== 'running';
 
-  // Initial population
-  populateRouteDropdowns();
+    const simHealthPill = document.getElementById('status-sim-pill');
+    if (simHealthPill) {
+      simHealthPill.textContent = '';
+      const dot = document.createElement('span');
+      dot.className = status === 'running' ? 'dot green' : status === 'paused' ? 'dot amber' : 'dot grey';
+      dot.setAttribute('aria-hidden', 'true');
+      simHealthPill.append(dot, document.createTextNode(` Simulator: ${status.toUpperCase()}`));
+    }
+  }
 
-  // ── Alert Toasts
+  function setStatusPill(id, label, isActive, text) {
+    const pill = document.getElementById(id);
+    if (!pill) return;
+    pill.textContent = '';
+    const dot = document.createElement('span');
+    dot.className = isActive ? 'dot green' : 'dot grey';
+    dot.setAttribute('aria-hidden', 'true');
+    pill.append(dot, document.createTextNode(` ${label}: ${text}`));
+  }
+
+  function refreshServiceHealth(predictionSource = 'local_wrc') {
+    const fb = firebaseService.getStatus();
+    setStatusPill('status-firebase-pill', 'Firebase', fb.connected, fb.connected ? (fb.writesEnabled ? 'RW' : 'RO') : 'OFF');
+    setStatusPill('status-analytics-pill', 'Analytics', fb.analyticsActive, fb.analyticsActive ? 'ON' : 'OFF');
+    setStatusPill('status-auth-pill', 'Auth', fb.authenticated, fb.authenticated ? 'OK' : 'OFF');
+    setStatusPill('status-vertex-pill', 'AI', true, predictionSource === 'vertex_ai' ? 'Vertex' : 'WRC');
+    const sourceChip = document.getElementById('ai-source-chip');
+    if (sourceChip) sourceChip.textContent = predictionSource === 'vertex_ai' ? 'Vertex AI' : 'Local WRC';
+    const engineSub = document.getElementById('kpi-engine-sub');
+    if (engineSub) engineSub.textContent = `Engine: ${predictionSource === 'vertex_ai' ? 'Vertex AI' : 'Local WRC'}`;
+  }
+
+  // ── Toast Overlay (XSS-safe textContent)
   function showAlertBanner(msg) {
     const container = document.getElementById('alert-container');
     if (!container) return;
 
     const toast = document.createElement('div');
     toast.className = 'alert-toast';
-    toast.innerHTML = `
-      <span class="alert-icon">⚠️</span>
-      <span class="alert-message">${msg}</span>
-      <button class="close-btn">✕</button>
-    `;
+    toast.setAttribute('role', 'alert');
+
+    const icon = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '⚠';
+
+    const text = document.createElement('span');
+    text.className = 'alert-message';
+    text.textContent = String(msg ?? '');
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-btn';
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.textContent = '✕';
+
+    toast.append(icon, text, closeBtn);
     container.appendChild(toast);
 
     let removed = false;
@@ -286,262 +194,538 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (removed) return;
       removed = true;
       toast.classList.add('removing');
-      setTimeout(() => { if (container.contains(toast)) container.removeChild(toast); }, 250);
+      setTimeout(() => {
+        if (container.contains(toast)) container.removeChild(toast);
+      }, 220);
     };
 
-    toast.querySelector('.close-btn').addEventListener('click', removeToast);
+    closeBtn.addEventListener('click', removeToast);
     setTimeout(removeToast, 5000);
   }
 
-  // ── AI Primary Recommendation (Proactive)
-  function updateAIRecommendation(state) {
-    const card = document.getElementById('ai-recommendation');
+  // ── Charts (Bottom Analytics Strip)
+  const densityCanvas = document.getElementById('densityChart');
+  const zoneBarCanvas = document.getElementById('zoneBarChart');
+  let densityChart = null;
+  let zoneBarChart = null;
+
+  if (densityCanvas) {
+    const initHist = simulator.state.historicalDensity;
+    const initForecast = CongestionPredictor.forecast(initHist, 3);
+    const series = buildDensitySeries(initHist, initForecast);
+
+    densityChart = new Chart(densityCanvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: series.labels,
+        datasets: [
+          {
+            label: 'Observed (sim)',
+            data: series.historicalData,
+            borderColor: '#3b82f6',
+            backgroundColor: 'rgba(59,130,246,0.12)',
+            borderWidth: 2,
+            pointRadius: 2.5,
+            fill: true,
+            tension: 0.35,
+          },
+          {
+            label: 'Forecast (WRC)',
+            data: series.forecastData,
+            borderColor: '#22d3ee',
+            borderDash: [5, 5],
+            borderWidth: 2,
+            pointRadius: 2.5,
+            fill: false,
+            tension: 0.35,
+          },
+          {
+            label: 'Upper',
+            data: series.upperData,
+            borderColor: 'rgba(34,211,238,0.22)',
+            borderDash: [2, 3],
+            borderWidth: 1,
+            pointRadius: 0,
+            fill: false,
+            tension: 0.35,
+          },
+          {
+            label: 'Lower',
+            data: series.lowerData,
+            borderColor: 'rgba(34,211,238,0.22)',
+            borderDash: [2, 3],
+            borderWidth: 1,
+            pointRadius: 0,
+            fill: '-1',
+            backgroundColor: 'rgba(34,211,238,0.08)',
+            tension: 0.35,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: 1.0,
+            ticks: { color: '#64748b', callback: (v) => `${Math.round(Number(v) * 100)}%` },
+            grid: { color: 'rgba(148,163,184,0.08)' },
+          },
+          x: {
+            ticks: { color: '#64748b' },
+            grid: { color: 'rgba(148,163,184,0.05)' },
+          },
+        },
+        plugins: {
+          legend: {
+            labels: {
+              filter: (item) => item.text !== 'Upper' && item.text !== 'Lower',
+              color: '#94a3b8',
+              boxWidth: 10,
+              font: { size: 10 },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  if (zoneBarCanvas) {
+    zoneBarChart = new Chart(zoneBarCanvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: simulator.state.zones.map((z) => z.name),
+        datasets: [
+          {
+            label: 'Density %',
+            data: simulator.state.zones.map((z) => Math.round(z.density * 100)),
+            backgroundColor: simulator.state.zones.map((z) => zoneBarColor(z.density)),
+            borderRadius: 5,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        indexAxis: 'y',
+        scales: {
+          x: {
+            beginAtZero: true,
+            max: 100,
+            ticks: { color: '#64748b', callback: (v) => `${v}%` },
+            grid: { color: 'rgba(148,163,184,0.08)' },
+          },
+          y: {
+            ticks: { color: '#cbd5e1', font: { size: 11 } },
+            grid: { display: false },
+          },
+        },
+        plugins: { legend: { display: false } },
+      },
+    });
+  }
+
+  // ── KPI & Intelligence Updaters
+  function updateKPIs(zones) {
+    const avg = zones.reduce((sum, z) => sum + z.density, 0) / (zones.length || 1);
+    const safetyPct = Math.round((1 - avg) * 100);
+    const activeAlertCount = zones.filter((z) => z.density >= HIGH_DENSITY_THRESHOLD).length;
+    const forecastRiskCount = zones.filter((z) => {
+      if (z.density >= RISK_THRESHOLD) return true;
+      const h = simulator.state.zoneHistories?.[z.id] || simulator.state.historicalDensity;
+      const f = CongestionPredictor.forecast(h, 3);
+      return f.some((pt) => pt.predictedDensity >= RISK_THRESHOLD);
+    }).length;
+
+    const attEl = document.getElementById('live-attendance');
+    const capEl = document.getElementById('kpi-capacity');
+    const avgEl = document.getElementById('kpi-avg-density');
+    const densStateEl = document.getElementById('kpi-density-state');
+    const safetyEl = document.getElementById('safety-score');
+    const alertsEl = document.getElementById('kpi-active-alerts');
+    const alertsSubEl = document.getElementById('kpi-alert-sub');
+    const riskEl = document.getElementById('kpi-forecast-zones');
+
+    if (attEl) attEl.textContent = simulator.state.attendance.toLocaleString();
+    if (capEl) capEl.textContent = `Capacity: ${simulator.state.capacity.toLocaleString()} (sim)`;
+
+    if (avgEl) avgEl.textContent = `${Math.round(avg * 100)}%`;
+    if (densStateEl) {
+      densStateEl.textContent = avg >= 0.75 ? 'High load' : avg >= 0.45 ? 'Moderate load' : 'Clear flow';
+    }
+
+    if (safetyEl) {
+      safetyEl.textContent = `${safetyPct}%`;
+      safetyEl.className = `kpi-value mono ${safetyPct >= 60 ? 'text-success' : safetyPct >= 35 ? 'text-warning' : 'text-danger'}`;
+    }
+
+    if (alertsEl) {
+      alertsEl.textContent = String(activeAlertCount);
+      alertsEl.className = `kpi-value mono ${activeAlertCount > 0 ? 'text-danger' : 'text-success'}`;
+    }
+    if (alertsSubEl) {
+      alertsSubEl.textContent =
+        activeAlertCount > 0
+          ? `${activeAlertCount} zone${activeAlertCount > 1 ? 's' : ''} ≥ 85% density`
+          : 'No threshold breaches';
+    }
+
+    if (riskEl) {
+      riskEl.textContent = String(forecastRiskCount);
+      riskEl.className = `kpi-value mono ${forecastRiskCount >= 3 ? 'text-danger' : forecastRiskCount > 0 ? 'text-warning' : 'text-success'}`;
+    }
+
+    if (zoneBarChart) {
+      zoneBarChart.data.labels = zones.map((z) => z.name);
+      zoneBarChart.data.datasets[0].data = zones.map((z) => Math.round(z.density * 100));
+      zoneBarChart.data.datasets[0].backgroundColor = zones.map((z) => zoneBarColor(z.density));
+      zoneBarChart.update('none');
+    }
+  }
+
+  function updateRecommendations(state) {
     const actionEl = document.getElementById('ai-action');
     const reasonEl = document.getElementById('ai-reason');
-    if (!card || !actionEl || !reasonEl) return;
+    const listEl = document.getElementById('suggestion-list-container');
+    if (!actionEl || !reasonEl || !listEl) return;
 
-    const zones = state.zones;
+    const isEmergency = simulator.mode === 'emergency';
+    const openZones = state.zones.filter((z) => !(isEmergency && simulator.blockedZones.has(z.id)));
+    const sorted = [...openZones].sort((a, b) => a.density - b.density);
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
     const analysis = CongestionPredictor.getTrendAnalysis(state.historicalDensity);
 
-    const bestZone = [...zones].sort((a, b) => a.density - b.density)[0];
-    const worstZone = [...zones].sort((a, b) => b.density - a.density)[0];
-
-    let newAction = `Head to ${bestZone.name}`;
-    let newReason = `Current optimal path identified. ${analysis.message}`;
-
-    if (analysis.isIncreasing) {
-      newAction = `Proactive Move: ${bestZone.name}`;
-      newReason = `Congestion building fast. Avoid ${worstZone.name} now.`;
+    if (isEmergency) {
+      const exits = openZones
+        .filter((z) => z.id === 'gate_a' || z.id === 'gate_b')
+        .sort((a, b) => a.density - b.density);
+      const bestExit = exits[0];
+      actionEl.textContent = bestExit ? `Evacuate via ${bestExit.name}` : 'Follow Staff Exit Instructions';
+      reasonEl.textContent = 'Emergency mode active. Interior facilities are blocked; direct all foot traffic to open gates.';
+    } else if (simulator.status === 'idle') {
+      actionEl.textContent = best ? `Clearest Zone: ${best.name}` : 'Baseline Ready';
+      reasonEl.textContent = 'Simulation is idle. Press Start to run live density shifts and trend forecasts.';
+    } else {
+      actionEl.textContent = best
+        ? `${analysis.isIncreasing ? 'Proactive Move' : 'Best Area'}: ${best.name} (${Math.round(best.density * 100)}%)`
+        : 'Flow Balanced';
+      reasonEl.textContent = worst
+        ? `${analysis.message} Avoid ${worst.name} (${Math.round(worst.density * 100)}%).`
+        : analysis.message;
     }
 
-    if (actionEl.textContent !== newAction || reasonEl.textContent !== newReason) {
-      card.classList.add('ai-updating');
-      requestAnimationFrame(() => {
-        actionEl.textContent = newAction;
-        reasonEl.textContent = newReason;
-        setTimeout(() => card.classList.remove('ai-updating'), 350);
-      });
+    listEl.textContent = '';
+    const items = [];
+    if (!isEmergency) {
+      const shortestWait = [...state.waitTimes].sort((a, b) => a.time - b.time)[0];
+      if (shortestWait) items.push(`Shortest facility wait: ${shortestWait.name} (${shortestWait.time}m sim)`);
+      items.push(`Trend: ${analysis.message} (${Math.round(analysis.confidence * 100)}% conf.)`);
+      if (worst && worst.density >= 0.75) {
+        items.push(`Monitor ${worst.name} — high density (${Math.round(worst.density * 100)}%)`);
+      }
+    } else {
+      items.push('Do not direct attendees to Food Court or Restrooms N');
+      items.push('Use Optimal Route Finder to inspect evacuation paths');
     }
-  }
 
-  // ── Smart Suggestions (Proactive)
-  const SUGGESTION_IDS = ['sug-0', 'sug-1', 'sug-2'];
-
-  function initSuggestionNodes() {
-    const container = document.getElementById('suggestion-list-container');
-    if (!container) return;
-    container.innerHTML = '';
-    SUGGESTION_IDS.forEach(id => {
+    items.forEach((msg) => {
       const li = document.createElement('li');
-      li.id = id;
       li.className = 'sug-item';
-      li.innerHTML = '<span class="suggestion-icon"></span><span class="sug-text"></span>';
-      container.appendChild(li);
+      li.textContent = msg;
+      listEl.appendChild(li);
     });
   }
 
-  function updateSmartSuggestions(state) {
-    const analysis = CongestionPredictor.getTrendAnalysis(state.historicalDensity);
-    const bestWait = [...state.waitTimes].sort((a, b) => a.time - b.time)[0];
-    const worstZone = [...state.zones].sort((a, b) => b.density - a.density)[0];
+  function renderTimeline() {
+    if (!timelineList) return;
+    timelineList.textContent = '';
+    if (timelineCount) timelineCount.textContent = String(simulator.eventLog.length);
 
-    const items = [
-      bestWait
-        ? { icon: '⏳', text: `${bestWait.name}: ${bestWait.time}m wait` }
-        : null,
-      (analysis.isIncreasing)
-        ? { icon: '⚠️', text: `Proactive: ${analysis.message}` }
-        : { icon: '✅', text: `Status: ${analysis.message}` },
-      (worstZone && worstZone.density > 0.7)
-        ? { icon: '🚫', text: `Avoid ${worstZone.name} (Predicted High)` }
-        : { icon: '✨', text: 'Flow is currently optimal' },
-    ];
+    simulator.eventLog.forEach((entry) => {
+      const li = document.createElement('li');
+      li.className = `timeline-item sev-${entry.severity}`;
 
-    SUGGESTION_IDS.forEach((id, i) => {
-      const li = document.getElementById(id);
-      if (!li) return;
-      const item = items[i];
-      const iconEl = li.querySelector('.suggestion-icon');
-      const textEl = li.querySelector('.sug-text');
-      if (!item) {
-        li.style.opacity = '0';
-        li.style.pointerEvents = 'none';
-        return;
-      }
-      const newText = item.text;
-      if (textEl.textContent !== newText) {
-        li.classList.add('sug-updating');
-        requestAnimationFrame(() => {
-          iconEl.textContent = item.icon;
-          textEl.textContent = newText;
-          li.style.opacity = '1';
-          li.style.pointerEvents = '';
-          setTimeout(() => li.classList.remove('sug-updating'), 200);
-        });
-      }
+      const time = document.createElement('span');
+      time.className = 'timeline-time';
+      time.textContent = formatClock(entry.timestamp);
+
+      const msg = document.createElement('span');
+      msg.className = 'timeline-msg';
+      msg.textContent = entry.message;
+
+      li.append(time, msg);
+      timelineList.appendChild(li);
     });
   }
 
-  initSuggestionNodes();
-  updateSmartSuggestions(simulator.state);
+  function updateDensityChart(history, forecast) {
+    if (!densityChart) return;
+    const series = buildDensitySeries(history, forecast || []);
+    densityChart.data.labels = series.labels;
+    densityChart.data.datasets[0].data = series.historicalData;
+    densityChart.data.datasets[1].data = series.forecastData;
+    densityChart.data.datasets[2].data = series.upperData;
+    densityChart.data.datasets[3].data = series.lowerData;
+    densityChart.update('none');
+  }
 
-  // ── Emergency Evacuation Mode
-  const emergencyBtn = document.getElementById('btn-emergency');
-  let emergencyActive = false;
+  // ── Route Mode Controls
+  const btnHeatmap = document.getElementById('btn-heatmap');
+  const btnRouting = document.getElementById('btn-routing');
+  const routeBadge = document.getElementById('route-mode-badge');
+  const btnClearRoute = document.getElementById('btn-clear-route');
+  const mapBackBtn = document.getElementById('map-back-btn');
+  const findRouteBtn = document.getElementById('find-route-btn');
+  const routeMeta = document.getElementById('route-meta');
+
+  function disableRouteMode() {
+    btnHeatmap?.classList.add('active');
+    btnHeatmap?.setAttribute('aria-pressed', 'true');
+    btnRouting?.classList.remove('active');
+    btnRouting?.setAttribute('aria-pressed', 'false');
+    document.getElementById('heatmap-layer')?.classList.remove('heatmap-dimmed');
+    document.getElementById('route-layer')?.classList.add('hidden');
+    routeBadge?.classList.add('hidden');
+    btnClearRoute?.classList.add('hidden');
+    mapBackBtn?.classList.add('hidden');
+    routeMeta?.classList.add('hidden');
+    document.getElementById('route-explanation')?.classList.add('hidden');
+    document.getElementById('route-metrics')?.classList.add('hidden');
+    routing.clear();
+  }
+
+  function enableRouteMode() {
+    btnRouting?.classList.add('active');
+    btnRouting?.setAttribute('aria-pressed', 'true');
+    btnHeatmap?.classList.remove('active');
+    btnHeatmap?.setAttribute('aria-pressed', 'false');
+    document.getElementById('heatmap-layer')?.classList.add('heatmap-dimmed');
+    document.getElementById('route-layer')?.classList.remove('hidden');
+    routeBadge?.classList.remove('hidden');
+    btnClearRoute?.classList.remove('hidden');
+    mapBackBtn?.classList.remove('hidden');
+  }
+
+  function populateRouteDropdowns() {
+    const startSel = document.getElementById('route-start');
+    const endSel = document.getElementById('route-end');
+    if (!startSel || !endSel) return;
+
+    const prevStart = startSel.value;
+    const prevEnd = endSel.value;
+    const buildOptions = (sel, placeholder) => {
+      sel.textContent = '';
+      const def = document.createElement('option');
+      def.value = '';
+      def.disabled = true;
+      def.selected = true;
+      def.textContent = placeholder;
+      sel.appendChild(def);
+      simulator.state.zones.forEach((zone) => {
+        const opt = document.createElement('option');
+        opt.value = zone.id;
+        opt.textContent = zone.name;
+        sel.appendChild(opt);
+      });
+    };
+
+    buildOptions(startSel, 'Select origin');
+    buildOptions(endSel, 'Select destination');
+    if (prevStart) startSel.value = prevStart;
+    if (prevEnd) endSel.value = prevEnd;
+  }
+
+  btnHeatmap?.addEventListener('click', disableRouteMode);
+  btnRouting?.addEventListener('click', enableRouteMode);
+  btnClearRoute?.addEventListener('click', disableRouteMode);
+  mapBackBtn?.addEventListener('click', disableRouteMode);
+
+  findRouteBtn?.addEventListener('click', () => {
+    const start = document.getElementById('route-start')?.value;
+    const end = document.getElementById('route-end')?.value;
+    if (!start || !end) {
+      showAlertBanner('Select both an origin and destination.');
+      return;
+    }
+    if (start === end) {
+      showAlertBanner('Origin and destination must be different zones.');
+      return;
+    }
+
+    enableRouteMode();
+    const perfTrace = firebaseService.startPerformanceTrace('route_calculation');
+    const t0 = performance.now();
+    const meta = routing.showRoute(start, end);
+    const t1 = performance.now();
+    if (perfTrace) perfTrace.stop();
+
+    if (!meta || !meta.pathIds || meta.pathIds.length < 2) {
+      showAlertBanner('No valid route available between those locations.');
+      return;
+    }
+
+    firebaseService.logAnalyticsEvent('route_calculated', {
+      start,
+      end,
+      calc_time_ms: Math.round(t1 - t0),
+      is_emergency: simulator.mode === 'emergency',
+    });
+
+    const expEl = document.getElementById('route-explanation');
+    const expText = document.getElementById('route-explanation-text');
+    if (expEl && expText) {
+      const analysis = CongestionPredictor.getTrendAnalysis(simulator.state.historicalDensity);
+      const pathZones = meta.pathIds.filter((id) => routing.nodes[id]?.isZone);
+      if (meta.entersBlocked) {
+        expText.textContent = 'Warning: no completely unblocked path exists. Follow venue staff instructions.';
+      } else if (simulator.mode === 'emergency') {
+        expText.textContent = 'Emergency routing active: non-exit interior zones penalized; blocked facilities avoided.';
+      } else if (pathZones.some((id) => (simulator.state.zones.find((z) => z.id === id)?.density || 0) >= RISK_THRESHOLD)) {
+        expText.textContent = 'Direct path chosen — balances walking distance against current zone density.';
+      } else if (analysis.isIncreasing) {
+        expText.textContent = 'Proactive reroute avoids zones with rising congestion trends.';
+      } else {
+        expText.textContent = 'Lowest-weight path selected across clear walkways using non-negative Dijkstra.';
+      }
+      expEl.classList.remove('hidden');
+    }
+
+    const metricsEl = document.getElementById('route-metrics');
+    if (metricsEl) {
+      const analysis = CongestionPredictor.getTrendAnalysis(simulator.state.historicalDensity);
+      const highZones = simulator.state.zones.filter((z) => z.density > 0.6);
+      const avoided = highZones.filter((z) => !meta.pathIds.includes(z.id)).length;
+      document.getElementById('metric-route-time').textContent = `${(t1 - t0).toFixed(1)}ms`;
+      document.getElementById('metric-confidence').textContent = `${Math.round(analysis.confidence * 100)}%`;
+      document.getElementById('metric-zones-skip').textContent = String(avoided);
+      metricsEl.classList.remove('hidden');
+    }
+
+    if (routeMeta) {
+      document.getElementById('route-eta').textContent = `~${meta.minutes} min`;
+      routeMeta.classList.remove('hidden');
+    }
+  });
+
+  // ── Explicit User Controls (Start / Pause / Reset / Scenario / Venue / Data Source)
+  btnStart?.addEventListener('click', () => simulator.startSimulation());
+  btnPause?.addEventListener('click', () => simulator.pauseSimulation());
+  btnReset?.addEventListener('click', () => {
+    simulator.reset();
+    routeCache.clear();
+    disableRouteMode();
+    if (scenarioSelect) scenarioSelect.value = 'normal';
+  });
+
+  venueSelect?.addEventListener('change', (e) => {
+    simulator.setVenue(e.target.value);
+    routeCache.clear();
+    disableRouteMode();
+    if (scenarioSelect) scenarioSelect.value = 'normal';
+    if (twinTitle) twinTitle.textContent = `${simulator.currentVenue.name} — Digital Twin`;
+    populateRouteDropdowns();
+  });
+
+  sourceSelect?.addEventListener('change', (e) => {
+    const selected = DATA_SOURCES[e.target.value];
+    simulator.setDataSource(e.target.value);
+    updateSourceBanner(selected);
+  });
+
+  scenarioSelect?.addEventListener('change', (e) => {
+    routeCache.clear();
+    simulator.simulateScenario(e.target.value);
+  });
 
   emergencyBtn?.addEventListener('click', () => {
-    emergencyActive = !emergencyActive;
-    const scenario = emergencyActive ? 'emergency' : 'normal';
-
-    // 1. Switch simulator scenario (spikes densities, blocks zones, fires alerts)
-    simulator.simulateScenario(scenario);
-
-    // 2. Invalidate route cache — weights have changed
+    const nextMode = simulator.mode === 'emergency' ? 'normal' : 'emergency';
     routeCache.clear();
-
-    // 3. Log to Firebase — structured analytics + prediction audit
-    if (emergencyActive) {
-      firebaseService.logPrediction({
-        type: 'emergency',
-        message: 'Evacuation mode triggered by operator',
-        confidence: 1.0,
-      });
-      firebaseService.triggerAlertIfHighDensity(simulator.state.zones, 0.7);
-      firebaseService.logSystemEvent({
-        type: 'emergency',
-        metadata: { action: 'activated', blockedZones: [...simulator.blockedZones] }
-      });
-    } else {
-      firebaseService.logSystemEvent({
-        type: 'emergency',
-        metadata: { action: 'deactivated' }
-      });
-    }
-
-    // 4. Update button state
-    emergencyBtn.textContent = emergencyActive ? '✅ End Emergency' : '🚨 Emergency Mode';
-    emergencyBtn.classList.toggle('emergency-active', emergencyActive);
-    document.body.classList.toggle('emergency-mode', emergencyActive);
-    
-    // Toggle UI Banner
-    const banner = document.getElementById('emergency-banner');
-    if (banner) banner.classList.toggle('hidden', !emergencyActive);
-
-    // Google Analytics: track emergency mode toggle
-    firebaseService.logAnalyticsEvent('emergency_mode_toggled', {
-      active: emergencyActive,
-      scenario,
-    });
-
-    console.log(`[Emergency] Mode switched to: ${scenario}`);
+    simulator.simulateScenario(nextMode);
+    if (scenarioSelect) scenarioSelect.value = nextMode;
+    firebaseService.logAnalyticsEvent('emergency_mode_toggled', { active: nextMode === 'emergency' });
   });
 
-  // ── NEW: Demo & Status Glue Logic (Tasks 1, 2, 3, 4, 5)
+  // ── Simulator Event Subscriptions
+  simulator.on('simulation:status', (status) => updateSimulationControls(status));
+  simulator.on('event:log', () => renderTimeline());
 
-  // System Status initialization (Task 3)
-  const updateSystemStatus = () => {
-    const vertexPill = document.getElementById('status-vertex-pill');
-    if (vertexPill) {
-      const dot = vertexPill.querySelector('.dot');
-      dot.className = USE_VERTEX ? 'dot green' : 'dot grey';
-      vertexPill.innerHTML = `<span class="${dot.className}"></span> Vertex AI: ${USE_VERTEX ? 'ON' : 'OFF'}`;
+  simulator.on('mode:changed', (mode) => {
+    const isEmergency = mode === 'emergency';
+    emergencyBanner?.classList.toggle('hidden', !isEmergency);
+    if (emergencyBtn) {
+      emergencyBtn.classList.toggle('emergency-active', isEmergency);
+      emergencyBtn.textContent = isEmergency ? 'End Emergency' : 'Emergency Mode';
     }
-    const predDot = document.getElementById('status-predictor');
-    if (predDot) predDot.className = 'dot green'; // Keep it green as it runs locally/vertex
-  };
-  updateSystemStatus();
+    heatmap.update(simulator.state.zones);
+    updateRecommendations(simulator.state);
+  });
 
-  // Scenario Selector (Task 2)
-  document.getElementById('scenario-selector')?.addEventListener('change', (e) => {
-    const scenario = e.target.value;
-    if (scenario === 'emergency') {
-      if (!emergencyActive) emergencyBtn?.click();
-    } else if (scenario === 'peak') {
-      // Simulate peak crowd manually by spiking densities
-      simulator.state.zones.forEach(z => z.density = Math.min(0.95, z.density + 0.45));
-      simulator.emit('update:heatmap', simulator.state.zones);
-      if (emergencyActive) emergencyBtn?.click();
-    } else {
-      if (emergencyActive) emergencyBtn?.click();
-      simulator.simulateScenario('normal');
+  simulator.on('update:heatmap', (zones) => {
+    heatmap.update(zones);
+    updateKPIs(zones);
+    updateRecommendations(simulator.state);
+
+    // Throttled opt-in persistence only when user explicitly enables Firebase writes
+    if (simulator.isRunning) {
+      firebaseService.saveCrowdData(zones);
+      firebaseService.triggerAlertIfHighDensity(zones);
     }
   });
 
-  // Demo Mode (Task 1)
-  const runDemo = async () => {
-    const demoBtn = document.getElementById('btn-run-demo');
-    const selector = document.getElementById('scenario-selector');
-    if (!demoBtn || demoBtn.disabled) return;
+  simulator.on('update:waitTimes', (times) => {
+    waitTimes.update(times);
+    updateRecommendations(simulator.state);
+  });
 
-    demoBtn.disabled = true;
-    const originalText = demoBtn.textContent;
-    
-    // Step 1: Normal
-    selector.value = 'normal';
-    selector.dispatchEvent(new Event('change'));
-    demoBtn.textContent = '⏱ Normal Flow (3s)';
-    await new Promise(r => setTimeout(r, 3000));
-
-    // Step 2: Peak
-    selector.value = 'peak';
-    selector.dispatchEvent(new Event('change'));
-    demoBtn.textContent = '⏱ Peak Crowd (4s)';
-    await new Promise(r => setTimeout(r, 4000));
-
-    // Step 3: Emergency
-    selector.value = 'emergency';
-    selector.dispatchEvent(new Event('change'));
-    demoBtn.textContent = '⏱ Emergency (5s)';
-    await new Promise(r => setTimeout(r, 5000));
-
-    // End Demo
-    selector.value = 'normal';
-    selector.dispatchEvent(new Event('change'));
-    demoBtn.disabled = false;
-    demoBtn.textContent = originalText;
-  };
-
-  document.getElementById('btn-run-demo')?.addEventListener('click', runDemo);
-
-  // Helper: Route Explanation (Task 4)
-  function updateRouteExplanation(pathIds) {
-    const el = document.getElementById('route-explanation');
-    const txt = document.getElementById('route-explanation-text');
-    if (!el || !txt) return;
-
-    const analysis = CongestionPredictor.getTrendAnalysis(simulator.state.historicalDensity);
-    const zones = simulator.state.zones;
-    const pathZones = pathIds.filter(id => routing.nodes[id].isZone);
-    const isEmergency = simulator.mode === 'emergency';
-
-    let msg = "Optimal route identified through low-density zones for a smoother experience.";
-    
-    if (isEmergency) {
-      msg = "Safety-first routing prioritized; bypassing interior congestion and steering toward confirmed exits.";
-    } else if (pathZones.some(id => (zones.find(z => z.id === id)?.density || 0) > 0.7)) {
-      msg = "Direct route selected. Balances transit distance with current crowd levels for efficiency.";
-    } else if (analysis.isIncreasing) {
-      msg = "Route selected to proactively avoid zones with rapidly increasing crowd density.";
+  simulator.on('update:predictions', async (history) => {
+    const analysis = await CongestionPredictor.getAnalysis(history, simulator.state.zones);
+    refreshServiceHealth(analysis.source);
+    updateDensityChart(history, analysis.forecast);
+    if (simulator.isRunning && analysis.isIncreasing && analysis.confidence > 0.6) {
+      firebaseService.logPrediction(analysis);
     }
+  });
 
-    txt.textContent = msg;
-    el.classList.remove('hidden');
-  }
+  simulator.on('alert', (msg) => {
+    showAlertBanner(msg);
+    const warningLayer = document.getElementById('warning-layer');
+    if (!warningLayer) return;
+    const matchZone = simulator.state.zones.find((z) => msg.includes(z.name));
+    if (matchZone && routing.nodes[matchZone.id]) {
+      const p = routing.nodes[matchZone.id];
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      icon.setAttribute('x', p.x);
+      icon.setAttribute('y', p.y - 38);
+      icon.setAttribute('text-anchor', 'middle');
+      icon.setAttribute('font-size', '20');
+      icon.textContent = '⚠';
+      warningLayer.appendChild(icon);
+      setTimeout(() => {
+        if (warningLayer.contains(icon)) warningLayer.removeChild(icon);
+      }, 5000);
+    }
+  });
 
-  // Helper: Route Metrics (Task 5)
-  function updateRouteMetrics(calcTime, pathIds) {
-    const panel = document.getElementById('route-metrics');
-    if (!panel) return;
+  // ── Initial Static Baseline Paint (NO simulation started!)
+  if (twinTitle) twinTitle.textContent = `${simulator.currentVenue.name} — Digital Twin`;
+  populateRouteDropdowns();
+  heatmap.update(simulator.state.zones);
+  waitTimes.update(simulator.state.waitTimes);
+  updateKPIs(simulator.state.zones);
+  updateRecommendations(simulator.state);
+  updateSimulationControls(simulator.status);
+  updateSourceBanner(DATA_SOURCES[simulator.dataSource]);
+  renderTimeline();
+  refreshServiceHealth('local_wrc');
 
-    document.getElementById('metric-route-time').textContent = `${calcTime.toFixed(1)}ms`;
-    
-    const analysis = CongestionPredictor.getTrendAnalysis(simulator.state.historicalDensity);
-    document.getElementById('metric-confidence').textContent = `${(analysis.confidence * 100).toFixed(0)}%`;
-
-    const highDensityZones = simulator.state.zones.filter(z => z.density > 0.6);
-    const avoidedCount = highDensityZones.filter(z => !pathIds.includes(z.id)).length;
-    document.getElementById('metric-zones-skip').textContent = avoidedCount;
-
-    panel.classList.remove('hidden');
-  }
+  // Firebase Auth check (non-blocking; degrades cleanly when unconfigured)
+  onAuthChanged(() => {
+    refreshServiceHealth('local_wrc');
+    updateSourceBanner(DATA_SOURCES[simulator.dataSource]);
+  });
+  await initAuth();
 });

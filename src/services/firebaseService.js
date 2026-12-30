@@ -1,82 +1,104 @@
-import { initializeApp } from "firebase/app";
-import { getFirestore, collection, addDoc, getDocs, query, orderBy, limit, serverTimestamp } from "firebase/firestore";
-import { getAuth, signInAnonymously, onAuthStateChanged } from "firebase/auth";
-import { getAnalytics, logEvent } from "firebase/analytics";
-import { getPerformance, trace } from "firebase/performance";
+import { initializeApp } from 'firebase/app';
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  orderBy,
+  limit,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getAnalytics, logEvent } from 'firebase/analytics';
+import { getPerformance, trace } from 'firebase/performance';
 
+const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+
+// Canonical Firebase client configuration resolved from Vite environment variables.
+// Client-side Firebase keys identify the project (they are not admin secrets);
+// access is enforced by firestore.rules and App Check in production.
 const firebaseConfig = {
-  apiKey: "AIzaSyABrgM2dtkw5S1sxxKjClxzkg9MSxd_vi0",
-  authDomain: "crowdsense-ai-new.firebaseapp.com",
-  projectId: "crowdsense-ai-new",
-  storageBucket: "crowdsense-ai-new.firebasestorage.app",
-  messagingSenderId: "81506469908",
-  appId: "1:81506469908:web:d901cf000fbb69ee873f01",
-  measurementId: "G-WT0S69R5Q2"
+  apiKey: env.VITE_FIREBASE_API_KEY || '',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'crowdsense-ai-new.firebaseapp.com',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || 'crowdsense-ai-new',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'crowdsense-ai-new.firebasestorage.app',
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: env.VITE_FIREBASE_APP_ID || '',
+  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || '',
 };
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+);
 
-// ── Google Analytics (G4) ──────────────────────────────────────
-/** @type {import("firebase/analytics").Analytics | null} */
+// Writes are opt-in so open demo tabs do not flood Firestore every 3 seconds.
+const WRITES_ENABLED = env.VITE_ENABLE_FIREBASE_WRITES === 'true';
+
+// Throttling / deduplication windows (ms)
+export const CROWD_WRITE_INTERVAL_MS = 30_000;
+export const ALERT_COOLDOWN_MS = 60_000;
+
+let app = null;
+export let db = null;
+let auth = null;
 let analytics = null;
-try {
-  analytics = getAnalytics(app);
-  console.log('[Google Analytics] Initialized');
-} catch (e) {
-  console.warn('[Google Analytics] Not available in this environment:', e.message);
-}
-
-// ── Firebase Performance Monitoring (G3) ───────────────────────
-/** @type {import("firebase/performance").FirebasePerformance | null} */
 let perf = null;
-try {
-  perf = getPerformance(app);
-  console.log('[Firebase Performance] Initialized — auto-instrumenting page loads & network');
-} catch (e) {
-  console.warn('[Firebase Performance] Not available in this environment:', e.message);
-}
-
-// ── Firebase Anonymous Auth (G2) ───────────────────────────────
-const auth = getAuth(app);
-
-/**
- * Current authenticated user ID. Set after anonymous sign-in completes.
- * Used to tag Firestore writes with the operator session.
- * @type {string|null}
- */
 let currentUserId = null;
 
+if (isFirebaseConfigured) {
+  try {
+    app = initializeApp(firebaseConfig);
+    db = getFirestore(app);
+    auth = getAuth(app);
+  } catch (e) {
+    console.warn('[Firebase] Initialization failed:', e.message);
+  }
+
+  if (app && typeof window !== 'undefined') {
+    if (firebaseConfig.measurementId) {
+      try {
+        analytics = getAnalytics(app);
+      } catch (e) {
+        console.warn('[Google Analytics] Not available:', e.message);
+      }
+    }
+    try {
+      perf = getPerformance(app);
+    } catch (e) {
+      console.warn('[Firebase Performance] Not available:', e.message);
+    }
+  }
+}
+
 /**
- * Initializes Firebase Anonymous Authentication.
- * Anonymous auth creates a lightweight session without requiring credentials,
- * enabling Firestore security rules and per-session audit trails.
- *
- * @returns {Promise<string|null>} The anonymous user UID, or null on failure.
+ * Initializes Firebase Anonymous Authentication when Firebase is configured.
+ * @returns {Promise<string|null>}
  */
 export async function initAuth() {
+  if (!auth) return null;
   try {
     const userCredential = await signInAnonymously(auth);
     currentUserId = userCredential.user.uid;
-    console.log(`[Firebase Auth] Anonymous session: ${currentUserId}`);
-
-    // Log auth event to Google Analytics
     if (analytics) {
       logEvent(analytics, 'login', { method: 'anonymous' });
     }
-
     return currentUserId;
   } catch (error) {
-    console.error('[Firebase Auth] Anonymous sign-in failed:', error);
+    console.warn('[Firebase Auth] Anonymous sign-in failed:', error.message);
     return null;
   }
 }
 
 /**
- * Listens for auth state changes and updates the local user ID.
- * @param {function} callback - Called with (userId: string|null)
+ * Subscribes to Firebase auth state changes.
+ * @param {(uid: string|null) => void} callback
  */
 export function onAuthChanged(callback) {
+  if (!auth) {
+    if (callback) callback(null);
+    return;
+  }
   onAuthStateChanged(auth, (user) => {
     currentUserId = user ? user.uid : null;
     if (callback) callback(currentUserId);
@@ -84,177 +106,213 @@ export function onAuthChanged(callback) {
 }
 
 /**
- * Returns the current anonymous user ID.
+ * Returns the current anonymous session UID, or null.
  * @returns {string|null}
  */
 export function getSessionUserId() {
   return currentUserId;
 }
 
+// Internal throttle state
+let lastCrowdWriteAt = 0;
+const lastAlertAtByZone = new Map();
+
 /**
- * Firebase Service for CrowdSense AI.
- * Handles persistence for crowd metrics, AI predictions, and system alerts.
- * All writes are tagged with the authenticated session UID for audit compliance.
+ * Helper to expose/reset throttle state for deterministic unit tests.
  */
+export function _resetWriteThrottles() {
+  lastCrowdWriteAt = 0;
+  lastAlertAtByZone.clear();
+}
+
 export const firebaseService = {
   /**
-   * Persists real-time crowd data (zone-specific densities) to Firestore.
-   * Each document is tagged with the operator session UID and a server timestamp.
-   *
-   * @param {Array<{id: string, name: string, density: number}>} zones - Current zone density snapshot.
-   * @returns {Promise<string|null>} The Firestore document ID, or null on validation failure.
+   * Reports honest runtime connectivity status for UI health pills.
+   */
+  getStatus() {
+    return {
+      configured: isFirebaseConfigured,
+      connected: Boolean(db),
+      writesEnabled: WRITES_ENABLED && Boolean(db) && Boolean(currentUserId),
+      authenticated: Boolean(currentUserId),
+      analyticsActive: Boolean(analytics),
+      performanceActive: Boolean(perf),
+      projectId: firebaseConfig.projectId || null,
+    };
+  },
+
+  /**
+   * Checks whether a crowd log write should proceed given the throttle window.
+   * Exported as a method so tests can verify throttling without network calls.
+   */
+  shouldWriteCrowdData(now = Date.now(), intervalMs = CROWD_WRITE_INTERVAL_MS) {
+    if (now - lastCrowdWriteAt < intervalMs) return false;
+    lastCrowdWriteAt = now;
+    return true;
+  },
+
+  /**
+   * Filters zones whose alert cooldown has elapsed and records their alert time.
+   */
+  filterAlertableZones(zones, threshold = 0.85, now = Date.now(), cooldownMs = ALERT_COOLDOWN_MS) {
+    if (!Array.isArray(zones)) return [];
+    const eligible = [];
+    for (const zone of zones) {
+      if (!zone || typeof zone.density !== 'number' || zone.density < threshold) continue;
+      const prev = lastAlertAtByZone.get(zone.id) || 0;
+      if (now - prev >= cooldownMs) {
+        lastAlertAtByZone.set(zone.id, now);
+        eligible.push(zone);
+      }
+    }
+    return eligible;
+  },
+
+  /**
+   * Persists crowd density snapshot to Firestore (throttled and opt-in).
+   * @param {Array<{id: string, name: string, density: number}>} zones
+   * @returns {Promise<string|null>}
    */
   async saveCrowdData(zones) {
-    // Basic input validation to prevent invalid state propagation
-    if (!zones || !Array.isArray(zones) || zones.length === 0) {
-      console.warn('[Firebase] saveCrowdData: invalid zones input, skipping.');
-      return null;
-    }
+    if (!Array.isArray(zones) || zones.length === 0) return null;
+    if (!db || !WRITES_ENABLED || !currentUserId) return null;
+    if (!this.shouldWriteCrowdData()) return null;
+
     try {
-      const docRef = await addDoc(collection(db, "crowdLogs"), {
-        zones,
-        sessionId: currentUserId || 'anonymous',
+      const sanitizedZones = zones.slice(0, 50).map((z) => ({
+        id: String(z.id).slice(0, 64),
+        name: String(z.name).slice(0, 100),
+        density: Math.max(0, Math.min(1, Number(z.density) || 0)),
+      }));
+
+      const docRef = await addDoc(collection(db, 'crowdLogs'), {
+        zones: sanitizedZones,
+        sessionId: currentUserId,
         timestamp: serverTimestamp(),
       });
 
-      // Track data persistence event in Google Analytics
       if (analytics) {
-        logEvent(analytics, 'crowd_data_saved', { zone_count: zones.length });
+        logEvent(analytics, 'crowd_data_saved', { zone_count: sanitizedZones.length });
       }
-
       return docRef.id;
     } catch (error) {
-      console.error("Firebase Error (saveCrowdData):", error);
-      throw error;
+      console.error('[Firebase] saveCrowdData failed:', error.message);
+      return null;
     }
   },
 
   /**
    * Fetches latest crowd data logs from Firestore.
-   *
-   * @param {number} [count=10] - Number of recent records to retrieve.
-   * @returns {Promise<Array<object>>} Array of crowd log documents.
+   * @param {number} [count=10]
+   * @returns {Promise<Array<object>>}
    */
   async getCrowdData(count = 10) {
-    // Basic input validation — count must be a positive integer
-    if (typeof count !== 'number' || count < 1) count = 10;
+    if (!db || !currentUserId) return [];
+    const safeCount = typeof count === 'number' && count >= 1 ? Math.min(50, Math.floor(count)) : 10;
     try {
-      const q = query(collection(db, "crowdLogs"), orderBy("timestamp", "desc"), limit(count));
+      const q = query(collection(db, 'crowdLogs'), orderBy('timestamp', 'desc'), limit(safeCount));
       const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      return querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
     } catch (error) {
-      console.error("Firebase Error (getCrowdData):", error);
+      console.error('[Firebase] getCrowdData failed:', error.message);
       return [];
     }
   },
 
   /**
-   * Logs AI trend predictions to Firestore for future audit and model refinement.
-   *
-   * @param {object} prediction - The prediction result from CongestionPredictor.
+   * Logs AI trend predictions to Firestore (opt-in when writes are enabled).
+   * @param {object} prediction
    * @returns {Promise<void>}
    */
   async logPrediction(prediction) {
-    // Basic input validation to prevent empty or malformed log entries
-    if (!prediction || typeof prediction !== 'object') {
-      console.warn('[Firebase] logPrediction: invalid prediction input, skipping.');
-      return;
-    }
-    try {
-      await addDoc(collection(db, "predictionLogs"), {
-        ...prediction,
-        sessionId: currentUserId || 'anonymous',
-        timestamp: serverTimestamp(),
-      });
+    if (!prediction || typeof prediction !== 'object') return;
+    if (!db || !WRITES_ENABLED || !currentUserId) return;
 
-      // Track prediction event in Google Analytics
+    try {
+      const allowedSources = ['local_wrc', 'vertex_ai', 'operator'];
+      const payload = {
+        isIncreasing: Boolean(prediction.isIncreasing),
+        confidence: Math.max(0, Math.min(1, Number(prediction.confidence) || 0)),
+        message: String(prediction.message || '').slice(0, 240),
+        trendScore: Number.isFinite(prediction.trendScore) ? prediction.trendScore : 0,
+        source: allowedSources.includes(prediction.source) ? prediction.source : 'local_wrc',
+        sessionId: currentUserId,
+        timestamp: serverTimestamp(),
+      };
+      await addDoc(collection(db, 'predictionLogs'), payload);
+
       if (analytics) {
         logEvent(analytics, 'ai_prediction_logged', {
-          confidence: prediction.confidence || 0,
-          is_increasing: prediction.isIncreasing || false,
+          confidence: payload.confidence,
+          is_increasing: payload.isIncreasing,
+          source: payload.source,
         });
       }
     } catch (error) {
-      console.error("Firebase Error (logPrediction):", error);
+      console.error('[Firebase] logPrediction failed:', error.message);
     }
   },
 
   /**
-   * Triggers a system alert in Firestore if high density thresholds are breached.
-   *
-   * @param {Array<{id: string, name: string, density: number}>} zones - Current zones.
-   * @param {number} [threshold=0.85] - Density threshold for alert trigger.
+   * Triggers throttled Firestore alerts when zones breach the density threshold.
+   * @param {Array<{id: string, name: string, density: number}>} zones
+   * @param {number} [threshold=0.85]
    * @returns {Promise<void>}
    */
   async triggerAlertIfHighDensity(zones, threshold = 0.85) {
-    if (!zones || !Array.isArray(zones)) return;
-    const congestedZones = zones.filter(z => z && typeof z.density === 'number' && z.density >= threshold);
-    if (congestedZones.length === 0) return;
+    if (!db || !WRITES_ENABLED || !currentUserId) return;
+    const eligible = this.filterAlertableZones(zones, threshold);
+    if (eligible.length === 0) return;
 
     try {
-      for (const zone of congestedZones) {
-        await addDoc(collection(db, "activeAlerts"), {
-          zoneId: zone.id,
-          zoneName: zone.name,
-          density: zone.density,
-          priority: "HIGH",
-          sessionId: currentUserId || 'anonymous',
+      for (const zone of eligible) {
+        await addDoc(collection(db, 'activeAlerts'), {
+          zoneId: String(zone.id).slice(0, 64),
+          zoneName: String(zone.name).slice(0, 100),
+          density: Math.max(0, Math.min(1, Number(zone.density) || 0)),
+          priority: 'HIGH',
+          sessionId: currentUserId,
           timestamp: serverTimestamp(),
         });
       }
-
-      // Track alert event in Google Analytics
       if (analytics) {
         logEvent(analytics, 'high_density_alert', {
-          zones_affected: congestedZones.length,
-          max_density: Math.max(...congestedZones.map(z => z.density)),
+          zones_affected: eligible.length,
+          max_density: Math.max(...eligible.map((z) => z.density)),
         });
       }
     } catch (error) {
-      console.error("Firebase Error (triggerAlert):", error);
+      console.error('[Firebase] triggerAlertIfHighDensity failed:', error.message);
     }
   },
 
   /**
-   * Logs a structured analytics event to the systemEvents collection.
-   * Used for routing decisions, prediction audits, and emergency activations.
-   *
-   * @param {{ type: string, metadata: object }} event - The event to log.
+   * Logs a structured system event to Firestore (opt-in when writes are enabled).
+   * @param {{ type: string, metadata?: object }} event
    * @returns {Promise<void>}
    */
   async logSystemEvent(event) {
-    // Basic input validation to prevent malformed analytics entries
-    if (!event || !event.type || typeof event.type !== 'string') {
-      console.warn('[Firebase] logSystemEvent: invalid event, skipping.');
-      return;
-    }
-    const entry = {
-      type: event.type,
-      timestamp: Date.now(),
-      metadata: event.metadata || {},
-      sessionId: currentUserId || 'anonymous',
-      serverTimestamp: serverTimestamp(),
-    };
-    console.log(`[Analytics] ${event.type}`, entry.metadata);
-    try {
-      await addDoc(collection(db, "systemEvents"), entry);
+    if (!event || typeof event.type !== 'string' || !event.type.trim()) return;
+    if (!db || !WRITES_ENABLED || !currentUserId) return;
 
-      // Mirror to Google Analytics for cross-platform visibility
+    try {
+      const entry = {
+        type: event.type.trim().slice(0, 64),
+        timestamp: Date.now(),
+        metadata: event.metadata && typeof event.metadata === 'object' ? event.metadata : {},
+        sessionId: currentUserId,
+        serverTimestamp: serverTimestamp(),
+      };
+      await addDoc(collection(db, 'systemEvents'), entry);
+
       if (analytics) {
-        logEvent(analytics, `system_${event.type}`, event.metadata || {});
+        logEvent(analytics, `system_${entry.type}`, entry.metadata);
       }
     } catch (error) {
-      console.error("Firebase Error (logSystemEvent):", error);
+      console.error('[Firebase] logSystemEvent failed:', error.message);
     }
   },
 
-  /**
-   * Creates a custom Firebase Performance trace for measuring operation latency.
-   * Used to instrument route computation, prediction cycles, and UI updates.
-   *
-   * @param {string} traceName - Unique name for the performance trace.
-   * @returns {{ stop: function }|null} A trace handle with a stop() method, or null.
-   */
   startPerformanceTrace(traceName) {
     if (!perf) return null;
     try {
@@ -267,12 +325,6 @@ export const firebaseService = {
     }
   },
 
-  /**
-   * Logs a custom event to Google Analytics.
-   *
-   * @param {string} eventName - The event name (snake_case recommended).
-   * @param {object} [params={}] - Optional event parameters.
-   */
   logAnalyticsEvent(eventName, params = {}) {
     if (!analytics) return;
     try {
@@ -280,5 +332,5 @@ export const firebaseService = {
     } catch (e) {
       console.warn('[Google Analytics] Event logging error:', e.message);
     }
-  }
+  },
 };

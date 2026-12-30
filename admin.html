@@ -4,77 +4,182 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CrowdSense AI - Admin Dashboard</title>
-  <meta name="description" content="Predictive crowd congestion metrics and operations dashboard." />
+  <title>CrowdSense AI — Operations Console</title>
+  <meta name="description" content="Stadium operations console with manual simulation controls, zone monitoring, forecasting, and alert management." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/css/style.css" />
   <link rel="stylesheet" href="/src/css/admin.css" />
 </head>
 
-<body class="admin-body">
-  <aside class="sidebar glass-panel">
-    <div class="logo">
-      <span class="logo-icon">✨</span>
-      <h2>CrowdSense <strong>Ops</strong></h2>
-    </div>
-    <nav class="sidebar-nav">
-      <a href="#" class="active" id="nav-dashboard">Dashboard</a>
-      <a href="#" id="nav-alerts">Alerts</a>
-      <a href="/index.html" class="outline-btn small-btn mt-auto">⟵ Back to Map</a>
-    </nav>
-  </aside>
-
-  <main class="dashboard-content">
-    <header class="dashboard-header">
-      <h1>Operational Overview</h1>
-      <div class="status-indicator">
-        <span class="dot green animated-pulse"></span>
-        System Online
-      </div>
-    </header>
-
-    <div class="kpi-grid">
-      <div class="kpi-card glass-panel">
-        <span class="kpi-label">Total Attendance</span>
-        <h3 id="kpi-attendance">54,230</h3>
-        <span class="kpi-trend positive">↑ 2%</span>
-      </div>
-      <div class="kpi-card glass-panel">
-        <span class="kpi-label">Current Density (Avg)</span>
-        <h3 id="kpi-density">Moderate</h3>
-        <span class="kpi-trend">Stable</span>
-      </div>
-      <div class="kpi-card glass-panel">
-        <span class="kpi-label">Active Alerts</span>
-        <h3 id="kpi-alerts" class="text-danger">2</h3>
-        <span class="kpi-trend negative">Requires attention</span>
+<body>
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="5" width="18" height="14" rx="7"></rect>
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <circle cx="12" cy="12" r="2.5"></circle>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>CrowdSense <span>Ops</span></h1>
+          <span class="brand-sub">Operations Command Console</span>
+        </div>
       </div>
     </div>
 
-    <div class="charts-section">
-      <div class="chart-card glass-panel">
-        <h3>Predictive Congestion (Next 60 Mins)</h3>
-        <div class="chart-container">
+    <div class="topbar-right">
+      <div class="sim-controls" role="group" aria-label="Simulation controls">
+        <span id="admin-sim-status" class="sim-status status-idle" role="status">
+          <span class="sim-dot" aria-hidden="true"></span>
+          <span id="admin-sim-status-text">IDLE</span>
+        </span>
+        <button id="admin-btn-start" class="sim-btn sim-btn-primary" type="button">▶ Start</button>
+        <button id="admin-btn-pause" class="sim-btn" type="button" disabled>❚❚ Pause</button>
+        <button id="admin-btn-reset" class="sim-btn" type="button">↺ Reset</button>
+      </div>
+
+      <select id="admin-scenario-select" class="ui-select" aria-label="Select scenario">
+        <option value="normal">Normal Flow</option>
+        <option value="peak">Peak Crowd</option>
+        <option value="emergency">Emergency Evac</option>
+      </select>
+
+      <a href="/index.html" class="nav-link-btn">← Digital Twin</a>
+    </div>
+  </header>
+
+  <div class="disclosure-bar" role="status">
+    <span class="disclosure-badge">SIMULATED DATA</span>
+    <span>Operations Console runs on the manual Demo Simulator until live Firebase credentials or hardware sensors are connected.</span>
+  </div>
+
+  <main class="workspace admin-workspace">
+    <!-- 5 Operational KPIs -->
+    <section class="kpi-strip" aria-label="Operational KPIs">
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Total Attendance</span>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-attendance">--</div>
+        <div class="kpi-sub" id="kpi-mode">Mode: Normal</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Avg Crowd Density</span>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-density">--</div>
+        <div class="kpi-sub" id="kpi-density-label">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Safety Score</span>
+          <span class="kpi-tag">WRC</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-safety">--</div>
+        <div class="kpi-sub" id="kpi-trend-msg">Baseline ready</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Open Alerts</span>
+          <span class="kpi-tag">ACK</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-alerts">0</div>
+        <div class="kpi-sub" id="kpi-alert-sub">No unacknowledged alerts</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Forecasted Risk</span>
+          <span class="kpi-tag">+9s</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-risk-zones">0</div>
+        <div class="kpi-sub" id="kpi-engine-label">Engine: Local WRC</div>
+      </div>
+    </section>
+
+    <!-- Charts Row -->
+    <section class="admin-charts-grid" aria-label="Density and forecast charts">
+      <div class="panel chart-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Historical &amp; Forecast</span>
+            <h2 class="card-heading">Average Density + 3-Step WRC Projection</h2>
+          </div>
+          <span class="source-chip" id="admin-engine-chip">Local WRC</span>
+        </div>
+        <div class="chart-wrap">
           <canvas id="predictionChart"></canvas>
         </div>
       </div>
 
-      <div class="alerts-log glass-panel">
-        <h3>Live AI Observations</h3>
-        <ul id="alerts-list">
-          <li class="alert-item warning">
-            <span class="time">15:42</span>
-            <span class="msg">Congestion building at Gate C</span>
-          </li>
-          <li class="alert-item info">
-            <span class="time">15:30</span>
-            <span class="msg">Food Court 2 wait time decreased</span>
-          </li>
-        </ul>
+      <div class="panel chart-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Zone Comparison</span>
+            <h2 class="card-heading">Density Distribution (%)</h2>
+          </div>
+          <span class="kpi-tag">SIM</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="adminZoneBarChart"></canvas>
+        </div>
       </div>
-    </div>
+    </section>
+
+    <!-- Zone Monitoring + Alert Management -->
+    <section class="admin-split-grid">
+      <div class="panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Zone Monitoring</span>
+            <h2 class="card-heading">Live Zone Status &amp; Trends</h2>
+          </div>
+          <span class="kpi-tag">6 ZONES</span>
+        </div>
+        <div class="table-wrap">
+          <table class="zone-table">
+            <thead>
+              <tr>
+                <th>Zone</th>
+                <th>Type</th>
+                <th>Density</th>
+                <th>Load Bar</th>
+                <th>Trend</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="zone-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel" id="alerts-panel">
+        <div class="panel-header-compact">
+          <div>
+            <span class="kicker">Alert Management</span>
+            <h2 class="card-heading">Simulation Event Alerts</h2>
+          </div>
+          <button id="btn-clear-acked" class="sim-btn" type="button">Clear Ack'd</button>
+        </div>
+        <ul id="alerts-list" class="admin-alerts-list" role="log" aria-live="polite"></ul>
+      </div>
+    </section>
+
+    <!-- Honest System Integration Status -->
+    <section class="panel" aria-label="System integration status">
+      <div class="panel-header-compact">
+        <div>
+          <span class="kicker">System Integrations</span>
+          <h2 class="card-heading">Honest Runtime Connectivity Matrix</h2>
+        </div>
+      </div>
+      <div id="integration-grid" class="integration-grid"></div>
+    </section>
   </main>
 
   <script type="module" src="/src/admin.js"></script>

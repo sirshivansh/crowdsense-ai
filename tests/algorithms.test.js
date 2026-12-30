@@ -79,4 +79,19 @@ describe('Dijkstra Algorithm', () => {
     expect(path).toHaveLength(20);
     expect(end - start).toBeLessThan(50); // should be sub-millisecond really
   });
+
+  it('rejects negative edge weights with a RangeError', () => {
+    expect(() =>
+      calculateDijkstraPath('A', 'D', nodes, edges, () => -5)
+    ).toThrow(RangeError);
+  });
+
+  it('rejects non-finite edge weights (NaN / Infinity) with a RangeError', () => {
+    expect(() =>
+      calculateDijkstraPath('A', 'D', nodes, edges, () => Number.NaN)
+    ).toThrow(RangeError);
+    expect(() =>
+      calculateDijkstraPath('A', 'D', nodes, edges, () => Number.POSITIVE_INFINITY)
+    ).toThrow(RangeError);
+  });
 });
